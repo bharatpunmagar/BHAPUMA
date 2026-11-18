@@ -1,0 +1,348 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Global Safety Net default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Hardened Global Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'brt.pun.mgr@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() ||
+        (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 2 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // --- Entity Validation Blueprints (synchronized with firebase-blueprint.json) ---
+    function isValidAdminRecord(data, adminUid) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'role', 'createdAt']) &&
+        data.uid is string && data.uid == adminUid && data.uid.size() <= 128 &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 160 &&
+        data.role == 'admin' &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserPublic(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid == userId && data.uid.size() <= 128 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.role == 'user' &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivate(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'phone', 'activeLicenseKey', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'phone', 'activeLicenseKey', 'updatedAt']) &&
+        data.uid is string && data.uid == userId && data.uid.size() <= 128 &&
+        data.email is string && data.email.size() <= 160 &&
+        data.phone is string && data.phone.size() <= 32 &&
+        data.activeLicenseKey is string && data.activeLicenseKey.size() <= 64 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPlan(data, planId) {
+      return data.keys().hasAll(['id', 'name', 'priceNpr', 'durationDays', 'isLifetime', 'isActive', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'priceNpr', 'durationDays', 'isLifetime', 'isActive', 'description', 'updatedAt']) &&
+        data.id is string && data.id == planId && isValidId(data.id) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+        data.priceNpr is number && data.priceNpr >= 1 && data.priceNpr <= 1000000 &&
+        data.durationDays is number && data.durationDays >= 0 && data.durationDays <= 36500 &&
+        data.isLifetime is bool &&
+        data.isActive is bool &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 240)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPremiumPackage(data) {
+      return data.keys().hasAll(['id', 'name', 'priceNpr', 'isEnabled', 'description', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'priceNpr', 'isEnabled', 'description', 'updatedAt']) &&
+        data.id == 'premium-18-features' &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+        (data.priceNpr == null || (data.priceNpr is number && data.priceNpr >= 1 && data.priceNpr <= 1000000)) &&
+        data.isEnabled is bool &&
+        data.description is string && data.description.size() <= 240 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBranding(data) {
+      return data.keys().hasAll(['assistantName', 'brandTagline', 'profileName', 'welcomeMessage', 'primaryColor', 'accentColor', 'updatedAt']) &&
+        data.keys().hasOnly(['assistantName', 'brandTagline', 'profileName', 'welcomeMessage', 'logoUrl', 'primaryColor', 'accentColor', 'footerText', 'updatedAt']) &&
+        data.assistantName is string && data.assistantName.size() >= 1 && data.assistantName.size() <= 40 &&
+        data.brandTagline is string && data.brandTagline.size() <= 80 &&
+        data.profileName is string && data.profileName.size() >= 1 && data.profileName.size() <= 60 &&
+        data.welcomeMessage is string && data.welcomeMessage.size() >= 1 && data.welcomeMessage.size() <= 120 &&
+        (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 120000)) &&
+        data.primaryColor is string && data.primaryColor.size() >= 4 && data.primaryColor.size() <= 24 &&
+        data.accentColor is string && data.accentColor.size() >= 4 && data.accentColor.size() <= 24 &&
+        (!('footerText' in data) || (data.footerText is string && data.footerText.size() <= 120)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLicense(data, licenseKey) {
+      return data.keys().hasAll(['key', 'planId', 'planName', 'priceNpr', 'durationDays', 'isLifetime', 'status', 'maxDevices', 'boundDevicesCount', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['key', 'planId', 'planName', 'priceNpr', 'durationDays', 'isLifetime', 'status', 'assignedToName', 'assignedToPhone', 'ownerUid', 'maxDevices', 'boundDevicesCount', 'activatedAtIso', 'expiresAtIso', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.key is string && data.key == licenseKey && data.key.size() >= 8 && data.key.size() <= 64 &&
+        isValidId(data.planId) &&
+        data.planName is string && data.planName.size() >= 2 && data.planName.size() <= 80 &&
+        data.priceNpr is number && data.priceNpr >= 0 && data.priceNpr <= 1000000 &&
+        data.durationDays is number && data.durationDays >= 0 && data.durationDays <= 36500 &&
+        data.isLifetime is bool &&
+        data.status in ['unused', 'active', 'revoked', 'expired'] &&
+        (!('assignedToName' in data) || (data.assignedToName is string && data.assignedToName.size() <= 100)) &&
+        (!('assignedToPhone' in data) || (data.assignedToPhone is string && data.assignedToPhone.size() <= 32)) &&
+        (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid.size() <= 128)) &&
+        data.maxDevices is number && data.maxDevices >= 1 && data.maxDevices <= 500 &&
+        data.boundDevicesCount is number && data.boundDevicesCount >= 0 && data.boundDevicesCount <= 500 &&
+        (!('activatedAtIso' in data) || (data.activatedAtIso is string && data.activatedAtIso.size() <= 64)) &&
+        (!('expiresAtIso' in data) || (data.expiresAtIso is string && data.expiresAtIso.size() <= 64)) &&
+        data.createdByUid is string && data.createdByUid.size() >= 4 && data.createdByUid.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBoundDevice(data, licenseKey, deviceHash) {
+      return data.keys().hasAll(['licenseKey', 'deviceHash', 'deviceLabel', 'boundAt']) &&
+        data.keys().hasOnly(['licenseKey', 'deviceHash', 'deviceLabel', 'ownerUid', 'boundAt']) &&
+        data.licenseKey == licenseKey && isValidId(data.licenseKey) &&
+        data.deviceHash == deviceHash && isValidId(data.deviceHash) &&
+        data.deviceLabel is string && data.deviceLabel.size() >= 1 && data.deviceLabel.size() <= 120 &&
+        (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid.size() <= 128)) &&
+        data.boundAt is timestamp;
+    }
+
+    function isValidPayment(data, paymentId) {
+      return data.keys().hasAll(['id', 'uid', 'customerName', 'phoneNumber', 'deviceHash', 'purchaseType', 'planId', 'planName', 'amountNpr', 'paymentMethod', 'transactionId', 'status', 'assignedLicenseKey', 'adminNote', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'uid', 'customerName', 'phoneNumber', 'deviceHash', 'purchaseType', 'planId', 'planName', 'amountNpr', 'paymentMethod', 'transactionId', 'screenshotDataUrl', 'status', 'assignedLicenseKey', 'adminNote', 'createdAt', 'updatedAt']) &&
+        data.id == paymentId && isValidId(data.id) &&
+        data.uid is string && data.uid.size() >= 4 && data.uid.size() <= 128 &&
+        data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100 &&
+        data.phoneNumber is string && data.phoneNumber.size() >= 6 && data.phoneNumber.size() <= 32 &&
+        isValidId(data.deviceHash) &&
+        data.purchaseType in ['subscription', 'premium_features'] &&
+        isValidId(data.planId) &&
+        data.planName is string && data.planName.size() >= 2 && data.planName.size() <= 80 &&
+        data.amountNpr is number && data.amountNpr >= 1 && data.amountNpr <= 1000000 &&
+        data.paymentMethod is string && data.paymentMethod.size() >= 2 && data.paymentMethod.size() <= 60 &&
+        data.transactionId is string && data.transactionId.size() >= 2 && data.transactionId.size() <= 100 &&
+        (!('screenshotDataUrl' in data) || (data.screenshotDataUrl is string && data.screenshotDataUrl.size() <= 160000)) &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        data.assignedLicenseKey is string && data.assignedLicenseKey.size() <= 64 &&
+        data.adminNote is string && data.adminNote.size() <= 240 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidActivation(data, activationId) {
+      return data.keys().hasAll(['id', 'licenseKey', 'action', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'licenseKey', 'deviceHash', 'customerName', 'action', 'createdAt']) &&
+        data.id == activationId && isValidId(data.id) &&
+        isValidId(data.licenseKey) &&
+        (!('deviceHash' in data) || (data.deviceHash is string && data.deviceHash.size() <= 128)) &&
+        (!('customerName' in data) || (data.customerName is string && data.customerName.size() <= 100)) &&
+        data.action in ['generated', 'activated', 'device_reset', 'revoked', 'reactivated', 'expiry_updated', 'device_limit_updated', 'subscription_manual', 'premium_granted', 'premium_revoked'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidDailyUsage(data, usageId) {
+      return data.keys().hasAll(['id', 'dateKey', 'subjectKey', 'voiceSeconds', 'textSeconds', 'totalSeconds', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'dateKey', 'subjectKey', 'voiceSeconds', 'textSeconds', 'totalSeconds', 'updatedAt']) &&
+        data.id == usageId && isValidId(data.id) &&
+        data.dateKey is string && data.dateKey.size() >= 8 && data.dateKey.size() <= 16 &&
+        data.subjectKey is string && data.subjectKey.size() >= 4 && data.subjectKey.size() <= 128 &&
+        data.voiceSeconds is number && data.voiceSeconds >= 0 && data.voiceSeconds <= 86400 &&
+        data.textSeconds is number && data.textSeconds >= 0 && data.textSeconds <= 86400 &&
+        data.totalSeconds is number && data.totalSeconds >= 0 && data.totalSeconds <= 86400 &&
+        data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Admins registry
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list: if isBootstrapAdmin();
+      allow create: if isValidId(adminUid) && isAdmin() && isValidAdminRecord(incoming(), adminUid) &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(adminUid) && isAdmin() && isValidAdminRecord(incoming(), adminUid) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'role']);
+      allow delete: if isValidId(adminUid) && isBootstrapAdmin();
+    }
+
+    // 2. Users (Split PII Collection)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isBootstrapAdmin();
+      allow create: if isValidId(userId) && isVerifiedUser() && isOwner(userId) &&
+        isValidUserPublic(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isVerifiedUser() &&
+        isValidUserPublic(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().role == existing().role &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])));
+      allow delete: if isValidId(userId) && isAdmin();
+
+      match /private/info {
+        allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow create: if isValidId(userId) && isVerifiedUser() && (isOwner(userId) || isAdmin()) &&
+          isValidUserPrivate(incoming(), userId) &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isVerifiedUser() &&
+          isValidUserPrivate(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().updatedAt == request.time &&
+          (isAdmin() || (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'activeLicenseKey', 'updatedAt'])));
+        allow delete: if isValidId(userId) && isAdmin();
+      }
+    }
+
+    // 3. Subscription Plans (Catalog)
+    match /plans/{planId} {
+      allow get: if isValidId(planId) && (existing().isActive == true || isAdmin());
+      allow list: if resource.data.isActive == true || isBootstrapAdmin();
+      allow create: if isValidId(planId) && isAdmin() && isValidPlan(incoming(), planId) && incoming().updatedAt == request.time;
+      allow update: if isValidId(planId) && isAdmin() && isValidPlan(incoming(), planId) &&
+        incoming().id == existing().id &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'priceNpr', 'durationDays', 'isLifetime', 'isActive', 'description', 'updatedAt']);
+      allow delete: if isValidId(planId) && isAdmin();
+    }
+
+    // 3b. Separate 18 Premium Features Package Singleton
+    match /config/premiumPackage {
+      allow get: if isSignedIn();
+      allow create: if isAdmin() && isValidPremiumPackage(incoming()) && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidPremiumPackage(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'priceNpr', 'isEnabled', 'description', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // 4. Live Custom Branding Singleton
+    match /config/branding {
+      allow get: if isSignedIn();
+      allow create: if isAdmin() && isValidBranding(incoming()) && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidBranding(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['assistantName', 'brandTagline', 'profileName', 'welcomeMessage', 'logoUrl', 'primaryColor', 'accentColor', 'footerText', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // 5. Licenses & Master-Gated Bound Devices
+    match /licenses/{licenseKey} {
+      allow get: if isValidId(licenseKey) && (isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid));
+      allow list: if isBootstrapAdmin() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isValidId(licenseKey) && isAdmin() && isValidLicense(incoming(), licenseKey) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(licenseKey) && isAdmin() && isValidLicense(incoming(), licenseKey) &&
+        incoming().key == existing().key &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['planId', 'planName', 'priceNpr', 'durationDays', 'isLifetime', 'status', 'assignedToName', 'assignedToPhone', 'ownerUid', 'maxDevices', 'boundDevicesCount', 'activatedAtIso', 'expiresAtIso', 'updatedAt']);
+      allow delete: if isValidId(licenseKey) && isAdmin();
+
+      match /devices/{deviceHash} {
+        allow get: if isValidId(licenseKey) && isValidId(deviceHash) &&
+          exists(/databases/$(database)/documents/licenses/$(licenseKey)) &&
+          (isAdmin() || (isSignedIn() && get(/databases/$(database)/documents/licenses/$(licenseKey)).data.ownerUid == request.auth.uid));
+        allow list: if isBootstrapAdmin() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+        allow create: if isValidId(licenseKey) && isValidId(deviceHash) && isAdmin() &&
+          exists(/databases/$(database)/documents/licenses/$(licenseKey)) &&
+          isValidBoundDevice(incoming(), licenseKey, deviceHash) &&
+          incoming().boundAt == request.time;
+        allow update: if isValidId(licenseKey) && isValidId(deviceHash) && isAdmin() &&
+          exists(/databases/$(database)/documents/licenses/$(licenseKey)) &&
+          isValidBoundDevice(incoming(), licenseKey, deviceHash) &&
+          incoming().boundAt == existing().boundAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['deviceLabel', 'ownerUid']);
+        allow delete: if isValidId(licenseKey) && isValidId(deviceHash) && isAdmin();
+      }
+    }
+
+    // 6. Payment Verification Requests (Manual Approval Only — Separate Subscription vs 18 Premium Features)
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
+      allow list: if isBootstrapAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isValidId(paymentId) && isVerifiedUser() &&
+        isValidPayment(incoming(), paymentId) &&
+        incoming().uid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().assignedLicenseKey == '' &&
+        incoming().adminNote == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (incoming().purchaseType == 'subscription' && exists(/databases/$(database)/documents/plans/$(incoming().planId))) ||
+          (incoming().purchaseType == 'premium_features' && incoming().planId == 'premium-18-features' && exists(/databases/$(database)/documents/config/premiumPackage))
+        );
+      allow update: if isValidId(paymentId) && isAdmin() &&
+        isValidPayment(incoming(), paymentId) &&
+        incoming().id == existing().id &&
+        incoming().uid == existing().uid &&
+        incoming().purchaseType == existing().purchaseType &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'assignedLicenseKey', 'adminNote', 'updatedAt']);
+      allow delete: if isValidId(paymentId) && isAdmin();
+    }
+
+    // 7. Activation History Audit Logs
+    match /activations/{activationId} {
+      allow get: if isValidId(activationId) && isAdmin();
+      allow list: if isBootstrapAdmin();
+      allow create: if isValidId(activationId) && isAdmin() &&
+        isValidActivation(incoming(), activationId) &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // 8. Daily Usage Telemetry Summaries
+    match /usage/{usageId} {
+      allow get: if isValidId(usageId) && isAdmin();
+      allow list: if isBootstrapAdmin();
+      allow create, update: if isValidId(usageId) && isAdmin() &&
+        isValidDailyUsage(incoming(), usageId) &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(usageId) && isAdmin();
+    }
+  }
+}

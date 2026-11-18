@@ -1,0 +1,275 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg-canvas: #dce7f7;
+  --bg-surface: #eaf1fc;
+  --bg-elevated: #f3f7fe;
+  --shadow-light: rgba(255, 255, 255, 0.92);
+  --shadow-dark: rgba(163, 181, 211, 0.55);
+  --ink-primary: #1a2440;
+  --ink-secondary: #4e5d7d;
+  --accent-blue: #3b82f6;
+  --accent-sky: #60a5fa;
+}
+
+.dark {
+  --bg-canvas: #0f1523;
+  --bg-surface: #172033;
+  --bg-elevated: #1e2940;
+  --shadow-light: rgba(45, 62, 96, 0.38);
+  --shadow-dark: rgba(5, 8, 16, 0.72);
+  --ink-primary: #eef4ff;
+  --ink-secondary: #9aaac9;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  min-height: 100%;
+  overflow-x: hidden;
+}
+
+h1,
+h2,
+h3,
+h4,
+.font-display {
+  font-family: "Outfit", "Plus Jakarta Sans", system-ui, sans-serif;
+}
+
+.font-mono,
+code,
+pre {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Soft Neumorphic Surfaces matching reference screenshots */
+.neu-card {
+  background: linear-gradient(145deg, #f4f8ff, #e3ecfa);
+  box-shadow:
+    8px 8px 20px var(--shadow-dark),
+    -8px -8px 20px var(--shadow-light),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+.dark .neu-card {
+  background: linear-gradient(145deg, #1d273c, #151d2e);
+  box-shadow:
+    8px 8px 20px var(--shadow-dark),
+    -6px -6px 16px var(--shadow-light),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.neu-pill {
+  background: linear-gradient(145deg, #f3f7ff, #e4edfb);
+  box-shadow:
+    5px 5px 12px var(--shadow-dark),
+    -5px -5px 12px var(--shadow-light);
+}
+
+.dark .neu-pill {
+  background: linear-gradient(145deg, #1e283e, #151d2e);
+  box-shadow:
+    5px 5px 12px var(--shadow-dark),
+    -4px -4px 10px var(--shadow-light);
+}
+
+.neu-inset {
+  background: linear-gradient(145deg, #d7e2f4, #e7effb);
+  box-shadow:
+    inset 4px 4px 10px rgba(154, 174, 206, 0.55),
+    inset -4px -4px 10px rgba(255, 255, 255, 0.85);
+}
+
+.dark .neu-inset {
+  background: linear-gradient(145deg, #111827, #192338);
+  box-shadow:
+    inset 4px 4px 10px rgba(4, 7, 15, 0.75),
+    inset -4px -4px 10px rgba(42, 57, 88, 0.3);
+}
+
+.neu-btn-blue {
+  background: linear-gradient(135deg, var(--accent-sky, #62b0ff) 0%, var(--accent-blue, #2f80ed) 100%);
+  color: #ffffff;
+  box-shadow:
+    0 8px 20px color-mix(in srgb, var(--accent-blue, #2f80ed) 36%, transparent),
+    inset 0 1px 1px rgba(255, 255, 255, 0.45);
+}
+
+.neu-btn-blue:hover {
+  filter: brightness(1.04);
+}
+
+.neu-btn-blue:active {
+  transform: scale(0.98);
+}
+
+.neu-circle-btn {
+  background: linear-gradient(145deg, #f5f9ff, #e2ebfa);
+  box-shadow:
+    5px 5px 14px var(--shadow-dark),
+    -5px -5px 14px var(--shadow-light);
+}
+
+.dark .neu-circle-btn {
+  background: linear-gradient(145deg, #1f2a42, #141c2d);
+  box-shadow:
+    5px 5px 14px var(--shadow-dark),
+    -4px -4px 10px var(--shadow-light);
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(100, 125, 168, 0.32);
+  border-radius: 9999px;
+}
+
+@keyframes orb-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes orb-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.85;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+.animate-orb-spin {
+  animation: orb-spin 22s linear infinite;
+}
+
+.animate-orb-breathe {
+  animation: orb-breathe 3.4s ease-in-out infinite;
+}
+
+@keyframes launch-sheen {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+@keyframes launch-orb-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes launch-rise-in {
+  0% {
+    opacity: 0;
+    transform: translateY(16px) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes launch-subtitle-spread {
+  0% {
+    opacity: 0;
+    transform: translateY(12px);
+    letter-spacing: 0.22em;
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+    letter-spacing: 0.44em;
+  }
+}
+
+@keyframes launch-divider-grow {
+  0% {
+    opacity: 0;
+    transform: scaleX(0);
+  }
+  100% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+.animate-launch-sheen {
+  animation: launch-sheen 1.8s cubic-bezier(0.22, 1, 0.36, 1) 0.25s both;
+}
+
+.animate-launch-orb {
+  animation: launch-orb-pop 0.65s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-launch-title {
+  animation: launch-rise-in 0.55s cubic-bezier(0.16, 1, 0.3, 1) 0.1s both;
+}
+
+.animate-launch-subtitle {
+  animation: launch-subtitle-spread 0.6s cubic-bezier(0.16, 1, 0.3, 1) 0.3s both;
+}
+
+.animate-launch-divider {
+  animation: launch-divider-grow 0.5s cubic-bezier(0.16, 1, 0.3, 1) 0.45s both;
+}
+
+.animate-launch-creator {
+  animation: launch-rise-in 0.55s cubic-bezier(0.16, 1, 0.3, 1) 0.56s both;
+}
+
+.animate-launch-hint {
+  animation: launch-rise-in 0.4s cubic-bezier(0.16, 1, 0.3, 1) 0.72s both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-orb-spin,
+  .animate-orb-breathe,
+  .animate-launch-sheen,
+  .animate-launch-orb,
+  .animate-launch-title,
+  .animate-launch-subtitle,
+  .animate-launch-divider,
+  .animate-launch-creator,
+  .animate-launch-hint {
+    animation: none !important;
+  }
+}
+

@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.Roshni" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:statusBarColor">#E2EBF8</item>
+        <item name="android:navigationBarColor">#E2EBF8</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>

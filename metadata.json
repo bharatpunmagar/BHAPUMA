@@ -1,0 +1,6 @@
+{
+  "name": "ROSHNI — BHAPUMA AI Creation Platform",
+  "description": "ROSHNI by BHARAT PUN MAGAR (BHAPUMA) — Voice-first AI Assistant and 18-Studio AI Creation Platform with dynamic animated edge lighting.",
+  "requestFramePermissions": ["camera", "microphone", "geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

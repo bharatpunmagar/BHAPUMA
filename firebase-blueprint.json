@@ -1,0 +1,227 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authorized administrator registry document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 5, "maxLength": 160 },
+        "role": { "type": "string", "enum": ["admin"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role", "createdAt"]
+    },
+    "UserPublicProfile": {
+      "title": "UserPublicProfile",
+      "description": "Publicly minimal account record without PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["user"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated private PII & active license reference for a signed-in user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "phone": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "activeLicenseKey": { "type": "string", "minLength": 0, "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "phone", "activeLicenseKey", "updatedAt"]
+    },
+    "SubscriptionPlan": {
+      "title": "SubscriptionPlan",
+      "description": "Subscription plan definition configured by Admin (1 Month NPR 111, 3 Months NPR 333, 6 Months NPR 666, 9 Months NPR 999, 1 Year NPR 1,111, Lifetime NPR 9,631).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "priceNpr": { "type": "number" },
+        "durationDays": { "type": "number" },
+        "isLifetime": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "description": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "priceNpr", "durationDays", "isLifetime", "isActive", "updatedAt"]
+    },
+    "PremiumPackageConfig": {
+      "title": "PremiumPackageConfig",
+      "description": "Separate standalone configuration for the 18 Premium Features Package (price nullable until Admin configures it).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["premium-18-features"] },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "priceNpr": { "type": ["number", "null"] },
+        "isEnabled": { "type": "boolean" },
+        "description": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "priceNpr", "isEnabled", "description", "updatedAt"]
+    },
+    "BrandingConfig": {
+      "title": "BrandingConfig",
+      "description": "Live custom branding configuration editable by Admin without rebuilding APK.",
+      "type": "object",
+      "properties": {
+        "assistantName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "brandTagline": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "profileName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "welcomeMessage": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "logoUrl": { "type": "string", "minLength": 0, "maxLength": 120000 },
+        "primaryColor": { "type": "string", "minLength": 4, "maxLength": 24 },
+        "accentColor": { "type": "string", "minLength": 4, "maxLength": 24 },
+        "footerText": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["assistantName", "brandTagline", "profileName", "welcomeMessage", "primaryColor", "accentColor", "updatedAt"]
+    },
+    "LicenseRecord": {
+      "title": "LicenseRecord",
+      "description": "Device-bound license key and subscription record.",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "minLength": 8, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "planId": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "planName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "priceNpr": { "type": "number" },
+        "durationDays": { "type": "number" },
+        "isLifetime": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["unused", "active", "revoked", "expired"] },
+        "assignedToName": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "assignedToPhone": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "ownerUid": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "maxDevices": { "type": "number" },
+        "boundDevicesCount": { "type": "number" },
+        "activatedAtIso": { "type": "string", "minLength": 0, "maxLength": 64 },
+        "expiresAtIso": { "type": "string", "minLength": 0, "maxLength": 64 },
+        "createdByUid": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["key", "planId", "planName", "priceNpr", "durationDays", "isLifetime", "status", "maxDevices", "boundDevicesCount", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "LicenseBoundDevice": {
+      "title": "LicenseBoundDevice",
+      "description": "Device binding subcollection under a specific license key.",
+      "type": "object",
+      "properties": {
+        "licenseKey": { "type": "string", "minLength": 8, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deviceHash": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deviceLabel": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "ownerUid": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "boundAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["licenseKey", "deviceHash", "deviceLabel", "boundAt"]
+    },
+    "PaymentVerificationRequest": {
+      "title": "PaymentVerificationRequest",
+      "description": "Customer manual payment submission for either a Subscription Plan or Separate 18 Premium Features Package.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "phoneNumber": { "type": "string", "minLength": 6, "maxLength": 32 },
+        "deviceHash": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "purchaseType": { "type": "string", "enum": ["subscription", "premium_features"] },
+        "planId": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "planName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "amountNpr": { "type": "number" },
+        "paymentMethod": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "transactionId": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "screenshotDataUrl": { "type": "string", "minLength": 0, "maxLength": 160000 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "assignedLicenseKey": { "type": "string", "minLength": 0, "maxLength": 64 },
+        "adminNote": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "customerName", "phoneNumber", "deviceHash", "purchaseType", "planId", "planName", "amountNpr", "paymentMethod", "transactionId", "status", "assignedLicenseKey", "adminNote", "createdAt", "updatedAt"]
+    },
+    "ActivationHistoryEntry": {
+      "title": "ActivationHistoryEntry",
+      "description": "Audit log of license activations, device resets, subscription updates, and 18 Premium Features grants.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "licenseKey": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deviceHash": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "action": { "type": "string", "enum": ["generated", "activated", "device_reset", "revoked", "reactivated", "expiry_updated", "device_limit_updated", "subscription_manual", "premium_granted", "premium_revoked"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "licenseKey", "action", "createdAt"]
+    },
+    "DailyUsageRecord": {
+      "title": "DailyUsageRecord",
+      "description": "Shared Voice + Basic Text daily free-trial consumption record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dateKey": { "type": "string", "minLength": 8, "maxLength": 16 },
+        "subjectKey": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "voiceSeconds": { "type": "number" },
+        "textSeconds": { "type": "number" },
+        "totalSeconds": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "dateKey", "subjectKey", "voiceSeconds", "textSeconds", "totalSeconds", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted Admin role lookup documents."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublicProfile" },
+      "description": "Publicly minimal user records without PII."
+    },
+    "/users/{userId}/private/info": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Isolated private PII & active license reference."
+    },
+    "/plans/{planId}": {
+      "schema": { "$ref": "#/entities/SubscriptionPlan" },
+      "description": "Public 6-plan subscription catalog manageable by Admin."
+    },
+    "/config/premiumPackage": {
+      "schema": { "$ref": "#/entities/PremiumPackageConfig" },
+      "description": "Separate 18 Premium Features Package configuration editable by Admin."
+    },
+    "/config/branding": {
+      "schema": { "$ref": "#/entities/BrandingConfig" },
+      "description": "Live custom branding singleton edited by Admin."
+    },
+    "/licenses/{licenseKey}": {
+      "schema": { "$ref": "#/entities/LicenseRecord" },
+      "description": "Generated and activated license keys."
+    },
+    "/licenses/{licenseKey}/devices/{deviceHash}": {
+      "schema": { "$ref": "#/entities/LicenseBoundDevice" },
+      "description": "Bound devices under a license key (Master Gate enforced)."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentVerificationRequest" },
+      "description": "Manual payment verification requests for Subscriptions or 18 Premium Features."
+    },
+    "/activations/{activationId}": {
+      "schema": { "$ref": "#/entities/ActivationHistoryEntry" },
+      "description": "Admin-readable license, subscription, and premium access audit history."
+    },
+    "/usage/{usageId}": {
+      "schema": { "$ref": "#/entities/DailyUsageRecord" },
+      "description": "Daily usage tracking summaries for Admin telemetry."
+    }
+  }
+}
