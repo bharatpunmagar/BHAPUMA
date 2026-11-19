@@ -130,6 +130,10 @@ async function fetchTtsAudioDataUrl(
   const cached = ttsCache.get(cacheKey);
   if (cached) return cached;
 
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return null;
+  }
+
   const existingPromise = pendingTtsFetches.get(cacheKey);
   if (existingPromise) return existingPromise;
 

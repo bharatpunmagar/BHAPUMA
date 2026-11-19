@@ -405,7 +405,9 @@ export function LicenseSubscriptionView({
             <div className="flex items-center justify-between text-xs">
               <span className="font-bold text-blue-700 dark:text-sky-400 flex items-center gap-1.5">
                 <Clock className="w-3.5 h-3.5" />
-                {trial.isExhausted ? 'Daily 10-Min Free Trial Used' : 'Daily Free Trial Remaining'}
+                {trial.isExhausted
+                  ? 'Daily 10-Min Free Trial Used'
+                  : 'Daily Free Trial (Voice & Chat Only)'}
               </span>
               <span
                 data-testid="trial-remaining-clock"
@@ -442,8 +444,8 @@ export function LicenseSubscriptionView({
               <Wallet className="w-4 h-4 text-blue-600" />
               Subscription Plans (NPR)
             </h2>
-            <p className="text-[11px] text-slate-600 dark:text-slate-300">
-              Activates AI Voice &amp; Text Assistant. Note: 18 Premium Features are NOT included in subscription plans.
+            <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+              Unlocks unlimited Voice Command &amp; Chat plus Markets, Documents, Terminal, Browser &amp; BHAPUMA Home. Free users get 10 min/day Voice &amp; Chat only. 18 Premium Features require separate purchase below.
             </p>
           </div>
         </div>
@@ -841,12 +843,17 @@ export function LicenseSubscriptionView({
         )}
       </section>
 
-      {/* Activate Subscription License Key Card */}
+      {/* Activate License Key Card (Unlocks ALL Features) */}
       <section className="neu-card rounded-3xl p-4 space-y-3">
-        <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-          <ShieldCheck className="w-4 h-4 text-blue-600" />
-          Activate Subscription License Key
-        </h2>
+        <div className="space-y-1">
+          <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-blue-600" />
+            Activate License Key (Unlocks All Features)
+          </h2>
+          <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+            Have an Admin-issued License Key? Activate it here to unlock everything: unlimited Voice &amp; Chat, Markets, Documents, Terminal, Browser, BHAPUMA Home, and all 18 Creation Studios.
+          </p>
+        </div>
         <form onSubmit={(e) => void handleActivate(e)} className="space-y-2.5">
           <input
             type="text"

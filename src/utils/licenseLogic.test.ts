@@ -7,9 +7,11 @@ import {
   DEFAULT_PREMIUM_PACKAGE,
   DEFAULT_SUBSCRIPTION_PLANS,
   hasDuplicateTransaction,
+  hasLicenseKeyFullUnlock,
   hasPendingPaymentForSubject,
   isPremiumPackagePurchasable,
   isSubscriptionExpired,
+  isSubscriptionOnlyView,
   migrateCatalogToV2,
   SUBSCRIPTION_CATALOG_VERSION,
   validatePlanPriceUpdate,
@@ -247,3 +249,51 @@ test('duplicate prevention and separate Admin revenue calculation work accuratel
   assert.equal(revenue.approvedSubscriptionCount, 1);
   assert.equal(revenue.approvedPremiumCount, 1);
 });
+
+test('isSubscriptionOnlyView locks Markets, Documents, Terminal, Browser, BHAPUMA Home behind Paid Subscription while leaving Voice/Chat/Scan/Settings open to Free Trial', () => {
+  assert.equal(isSubscriptionOnlyView('markets'), true);
+  assert.equal(isSubscriptionOnlyView('documents'), true);
+  assert.equal(isSubscriptionOnlyView('terminal'), true);
+  assert.equal(isSubscriptionOnlyView('browser'), true);
+  assert.equal(isSubscriptionOnlyView('roshni-home'), true);
+
+  assert.equal(isSubscriptionOnlyView('home'), false);
+  assert.equal(isSubscriptionOnlyView('chat'), false);
+  assert.equal(isSubscriptionOnlyView('scan'), false);
+  assert.equal(isSubscriptionOnlyView('license'), false);
+  assert.equal(isSubscriptionOnlyView('android-builder'), false);
+});
+
+test('hasLicenseKeyFullUnlock grants full access to License Keys while keeping regular Subscription Plans separate from 18 Studios', () => {
+  const futureIso = new Date(Date.now() + 30 * 86400 * 1000).toISOString();
+  const pastIso = new Date(Date.now() - 86400 * 1000).toISOString();
+
+  // Admin-issued License Key unlocks EVERYTHING (subscription tools + 18 Creation Studios)
+  assert.equal(
+    hasLicenseKeyFullUnlock({
+      license: { status: 'active', grantsAllFeatures: true },
+      subscription: { status: 'active', source: 'license_key', isLifetime: false, expiresAtIso: futureIso },
+    }),
+    true
+  );
+
+  // Regular Subscription Plan payment NEVER auto-unlocks the 18 Creation Studios
+  assert.equal(
+    hasLicenseKeyFullUnlock({
+      license: { status: 'active', grantsAllFeatures: false },
+      subscription: { status: 'active', source: 'payment', isLifetime: false, expiresAtIso: futureIso },
+    }),
+    false
+  );
+
+  // Expired or revoked License Keys lose full access
+  assert.equal(
+    hasLicenseKeyFullUnlock({
+      license: { status: 'expired', grantsAllFeatures: true },
+      subscription: { status: 'active', source: 'license_key', isLifetime: false, expiresAtIso: pastIso },
+    }),
+    false
+  );
+});
+
+

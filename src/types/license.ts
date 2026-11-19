@@ -136,6 +136,7 @@ export interface LicenseRecord {
   activatedAtIso: string;
   expiresAtIso: string;
   createdByUid: string;
+  grantsAllFeatures?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -194,6 +195,7 @@ export interface DailyTrialStatus {
 export interface EntitlementState {
   canUseAi: boolean;
   accessReason: 'licensed' | 'free_trial' | 'trial_exhausted' | 'license_invalid';
+  hasActiveSubscription: boolean;
   deviceHash: string;
   trial: DailyTrialStatus;
   subscriptionStatus: {

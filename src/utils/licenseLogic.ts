@@ -539,3 +539,34 @@ export function buildWhatsAppPaymentUrl(params: {
   lines.push('Please verify my payment screenshot.');
   return `https://wa.me/${SUPPORT_WHATSAPP_NUMBER}?text=${encodeURIComponent(lines.join('\n'))}`;
 }
+
+export const SUBSCRIPTION_ONLY_VIEWS = [
+  'markets',
+  'documents',
+  'terminal',
+  'browser',
+  'roshni-home',
+] as const;
+
+export function isSubscriptionOnlyView(viewId: string): boolean {
+  return (SUBSCRIPTION_ONLY_VIEWS as readonly string[]).includes(viewId);
+}
+
+export function hasLicenseKeyFullUnlock(params: {
+  license: Pick<LicenseRecord, 'status' | 'grantsAllFeatures'> | null | undefined;
+  subscription: Pick<UserSubscriptionRecord, 'status' | 'source' | 'isLifetime' | 'expiresAtIso'> | null | undefined;
+  nowMs?: number;
+}): boolean {
+  if (params.license && params.license.status === 'active' && params.license.grantsAllFeatures === true) {
+    return true;
+  }
+  if (
+    params.subscription &&
+    params.subscription.status === 'active' &&
+    !isSubscriptionExpired(params.subscription, params.nowMs) &&
+    params.subscription.source === 'license_key'
+  ) {
+    return true;
+  }
+  return false;
+}

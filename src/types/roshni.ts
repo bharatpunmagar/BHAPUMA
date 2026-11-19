@@ -109,6 +109,12 @@ export interface RoshniSettings {
   batterySaver: boolean;
   wakeWordEnabled: boolean;
   autoMemory: boolean;
+  chargerVoiceAlerts?: boolean;
+  lowBatteryAlerts?: boolean;
+  lowBatteryThreshold?: number;
+  hourlyTimeAlerts?: boolean;
+  messageArrivalAlerts?: boolean;
+  backgroundCompanionEnabled?: boolean;
 }
 
 export interface ThreePartSpec {

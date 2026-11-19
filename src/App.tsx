@@ -9,7 +9,7 @@ import {
   STUDIOS_CATALOG,
 } from './data/presets';
 import type { EntitlementState } from './types/license';
-import { formatNprPrice } from './utils/licenseLogic';
+import { formatNprPrice, isSubscriptionOnlyView } from './utils/licenseLogic';
 import type {
   AssistantRunState,
   ChatMessage,
@@ -54,7 +54,18 @@ import {
   fetchEntitlement,
   recordTrialHeartbeat,
 } from './utils/licenseApi';
+import {
+  readCurrentBatterySnapshot,
+  startDeviceCompanionMonitor,
+  syncCompanionConfigToNative,
+} from './utils/deviceCompanion';
+import {
+  buildOfflineAssistantReply,
+  consumeLocalOfflineTrialSeconds,
+  syncOfflineTrialFromServer,
+} from './utils/offlineAssistant';
 import { EdgeLightingOverlay } from './components/EdgeLightingOverlay';
+import { OfflineIndicator } from './components/PWAStatusUI';
 import { NavigationChrome } from './components/NavigationChrome';
 import { StudioHub } from './components/StudioHub';
 import { HomeView } from './components/core/HomeView';
@@ -168,9 +179,13 @@ export default function App() {
   const studioCommandHandlerRef = useRef<(cmd: string, source?: 'voice' | 'text') => void>(() => {});
 
   const refreshEntitlement = useCallback(async () => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     try {
       const next = await fetchEntitlement();
       setEntitlement(next);
+      if (next?.trial) {
+        syncOfflineTrialFromServer(next.trial.totalUsedSeconds, next.trial.dateKey);
+      }
     } catch {
       // ignore transient offline checks
     }
@@ -231,6 +246,48 @@ export default function App() {
   const pushNotice = useCallback((msg: string) => {
     setNotifications((prev) => [msg, ...prev].slice(0, 10));
   }, []);
+
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+
+  // Keep Android APK background companion synced & start Web/PWA free unlimited companion monitor after setup
+  useEffect(() => {
+    syncCompanionConfigToNative({
+      aiSetupCompleted: Boolean(settings.aiSetupCompleted),
+      chargerVoiceAlerts: settings.chargerVoiceAlerts ?? true,
+      lowBatteryAlerts: settings.lowBatteryAlerts ?? true,
+      lowBatteryThreshold: settings.lowBatteryThreshold ?? 20,
+      hourlyTimeAlerts: settings.hourlyTimeAlerts ?? true,
+      messageArrivalAlerts: settings.messageArrivalAlerts ?? true,
+      backgroundCompanionEnabled: settings.backgroundCompanionEnabled ?? true,
+    });
+  }, [
+    settings.aiSetupCompleted,
+    settings.chargerVoiceAlerts,
+    settings.lowBatteryAlerts,
+    settings.lowBatteryThreshold,
+    settings.hourlyTimeAlerts,
+    settings.messageArrivalAlerts,
+    settings.backgroundCompanionEnabled,
+  ]);
+
+  useEffect(() => {
+    const stopCompanion = startDeviceCompanionMonitor({
+      getSettings: () => ({
+        aiSetupCompleted: Boolean(settingsRef.current.aiSetupCompleted),
+        chargerVoiceAlerts: settingsRef.current.chargerVoiceAlerts ?? true,
+        lowBatteryAlerts: settingsRef.current.lowBatteryAlerts ?? true,
+        lowBatteryThreshold: settingsRef.current.lowBatteryThreshold ?? 20,
+        hourlyTimeAlerts: settingsRef.current.hourlyTimeAlerts ?? true,
+        messageArrivalAlerts: settingsRef.current.messageArrivalAlerts ?? true,
+        backgroundCompanionEnabled: settingsRef.current.backgroundCompanionEnabled ?? true,
+      }),
+      onAlert: (evt) => {
+        pushNotice(evt.message);
+      },
+    });
+    return stopCompanion;
+  }, [pushNotice]);
 
   const stopMicForSpeech = useCallback(async () => {
     pausedForSpeechRef.current = true;
@@ -374,6 +431,9 @@ export default function App() {
       setRunState('thinking');
 
       try {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          throw new Error('OFFLINE_MODE');
+        }
         const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
         const res = await fetch('/api/ai/chat', {
           method: 'POST',
@@ -394,11 +454,14 @@ export default function App() {
         const data = await res.json();
         if (data?.entitlement) {
           setEntitlement(data.entitlement);
+          if (data.entitlement.trial) {
+            syncOfflineTrialFromServer(data.entitlement.trial.totalUsedSeconds, data.entitlement.trial.dateKey);
+          }
         }
         if (res.status === 402 || data?.code === 'TRIAL_EXPIRED') {
           activeFlagRef.current = false;
           setRunState('idle');
-          pushNotice(data?.error || 'Daily 10-min free trial exhausted.');
+          pushNotice(data?.error || 'Daily 10-min free trial exhausted. Please activate a License Key.');
         }
 
         const replyText = res.ok
@@ -420,23 +483,55 @@ export default function App() {
         }
         return replyText;
       } catch {
-        const errText = 'Network error while reaching ROSHNI AI.';
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `a-${Date.now()}`,
-            role: 'assistant',
-            text: errText,
-            timestamp: new Date().toISOString(),
-          },
-        ]);
-        options?.onReplyReady?.(errText);
-        return errText;
+        // Offline / No-Data Free Voice & Chat Fallback (respects 10-min daily trial & paid gates)
+        const hasSub = Boolean(entitlement?.hasActiveSubscription);
+        if (!hasSub) {
+          const meter = consumeLocalOfflineTrialSeconds({ deltaSeconds: 8 });
+          if (!meter.allowed) {
+            const exhaustedMsg =
+              'Daily 10-minute free trial finished. Please activate a License Key or purchase a Subscription Plan.';
+            setMessages((prev) => [
+              ...prev,
+              { id: `a-${Date.now()}`, role: 'assistant', text: exhaustedMsg, timestamp: new Date().toISOString() },
+            ]);
+            pushNotice(exhaustedMsg);
+            openView('license');
+            options?.onReplyReady?.(exhaustedMsg);
+            return exhaustedMsg;
+          }
+        }
+        const batSnap = await readCurrentBatterySnapshot();
+        const offlineRes = buildOfflineAssistantReply({
+          prompt: text,
+          assistantName: settings.assistantName || 'ROSHNI',
+          userName: settings.userName || 'Boss',
+          hasActiveSubscription: hasSub,
+          hasPremiumFeaturesAccess: Boolean(entitlement?.hasPremiumFeaturesAccess),
+          language: settings.language,
+          batteryPercent: batSnap?.percent ?? null,
+          batteryCharging: batSnap?.charging ?? null,
+          rules: rules.filter((r) => r.enabled).map((r) => r.text),
+          memories,
+        });
+        const aiMsg: ChatMessage = {
+          id: `a-${Date.now()}`,
+          role: 'assistant',
+          text: offlineRes.text,
+          timestamp: new Date().toISOString(),
+          detectedStudioId: intent.kind === 'studio' ? intent.studioId : undefined,
+          detectedPrompt: intent.kind === 'studio' ? intent.taskPrompt : undefined,
+        };
+        setMessages((prev) => [...prev, aiMsg]);
+        options?.onReplyReady?.(offlineRes.text);
+        if (options?.speakReply || activeFlagRef.current) {
+          await speakResponse(offlineRes.text);
+        }
+        return offlineRes.text;
       } finally {
         setRunState(activeFlagRef.current ? 'active' : 'idle');
       }
     },
-    [entitlement, messages, openView, pushNotice, rules, settings.aiGender, settings.assistantName, settings.language, settings.persona, settings.userName, setMessages, speakResponse]
+    [entitlement, memories, messages, openView, pushNotice, rules, settings.aiGender, settings.assistantName, settings.language, settings.persona, settings.userName, setMessages, speakResponse]
   );
 
   const runDirectVoiceTurn = useCallback(
@@ -449,6 +544,9 @@ export default function App() {
       }
       setRunState('thinking');
       try {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          throw new Error('OFFLINE_MODE');
+        }
         const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
         const res = await fetch('/api/ai/voice-turn', {
           method: 'POST',
@@ -469,11 +567,14 @@ export default function App() {
         const data = await res.json();
         if (data?.entitlement) {
           setEntitlement(data.entitlement);
+          if (data.entitlement.trial) {
+            syncOfflineTrialFromServer(data.entitlement.trial.totalUsedSeconds, data.entitlement.trial.dateKey);
+          }
         }
         if (res.status === 402 || data?.code === 'TRIAL_EXPIRED') {
           activeFlagRef.current = false;
           setRunState('idle');
-          pushNotice(data?.error || 'Daily 10-minute free trial finished.');
+          pushNotice(data?.error || 'Daily 10-minute free trial finished. Please activate a License Key.');
           openView('license');
           return;
         }
@@ -489,13 +590,40 @@ export default function App() {
           await speakResponse(replyText);
         }
       } catch {
-        const errMsg = `Hajur ${settings.userName || 'Boss'}, network ma samasya aayo, ek chhin pachi feri bhannuhos.`;
-        await speakResponse(errMsg);
+        const hasSub = Boolean(entitlement?.hasActiveSubscription);
+        if (!hasSub) {
+          const meter = consumeLocalOfflineTrialSeconds({ deltaSeconds: 8 });
+          if (!meter.allowed) {
+            activeFlagRef.current = false;
+            setRunState('idle');
+            const exhaustedMsg =
+              'Daily 10-minute free trial finished. Please activate a License Key to unlock all features.';
+            pushNotice(exhaustedMsg);
+            await speakResponse(exhaustedMsg);
+            openView('license');
+            return;
+          }
+        }
+        const batSnap = await readCurrentBatterySnapshot();
+        const offlineRes = buildOfflineAssistantReply({
+          prompt: promptText,
+          assistantName: settings.assistantName || 'ROSHNI',
+          userName: settings.userName || 'Boss',
+          hasActiveSubscription: hasSub,
+          hasPremiumFeaturesAccess: Boolean(entitlement?.hasPremiumFeaturesAccess),
+          language: settings.language,
+          batteryPercent: batSnap?.percent ?? null,
+          batteryCharging: batSnap?.charging ?? null,
+          rules: rules.filter((r) => r.enabled).map((r) => r.text),
+          memories,
+        });
+        setVoiceLog((prev) => [...prev.slice(-18), { id: `vr-${Date.now()}`, speaker: 'roshni', text: offlineRes.text }]);
+        await speakResponse(offlineRes.text);
       } finally {
         setRunState(activeFlagRef.current ? 'active' : 'idle');
       }
     },
-    [entitlement, openView, pushNotice, rules, settings.aiGender, settings.assistantName, settings.language, settings.persona, settings.userName, settings.voiceName, speakAudioDataUrl, speakResponse, voiceLog]
+    [entitlement, memories, openView, pushNotice, rules, settings.aiGender, settings.assistantName, settings.language, settings.persona, settings.userName, settings.voiceName, speakAudioDataUrl, speakResponse, voiceLog]
   );
 
   const handleCapturedVoiceAudio = useCallback(
@@ -510,6 +638,9 @@ export default function App() {
       pausedForSpeechRef.current = true;
       setRunState('thinking');
       try {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          return;
+        }
         const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
         const res = await fetch('/api/ai/voice-audio-turn', {
           method: 'POST',
@@ -738,6 +869,13 @@ export default function App() {
       }
 
       if (intent.kind === 'core_view' && intent.coreView) {
+        if (isSubscriptionOnlyView(intent.coreView) && !entitlement?.hasActiveSubscription) {
+          openView(intent.coreView);
+          await ackReply(
+            `Hajur ${settings.userName || 'Boss'}, yo feature Subscription Plan ma matra khulchha. Free ma daily 10 minute Voice ra Chat matra chalchha.`
+          );
+          return;
+        }
         openView(intent.coreView);
         const ack = `Hajur ${settings.userName || 'Boss'}, ${intent.coreView} kholdeko chhu.`;
         setVoiceLog((prev) => [...prev.slice(-18), { id: `vr-${Date.now()}`, speaker: 'roshni', text: ack }]);
@@ -761,7 +899,7 @@ export default function App() {
       openView('chat');
       await sendChatMessage(q, undefined, { voiceMode: false, speakReply: false });
     },
-    [activeView, entitlement?.hasPremiumFeaturesAccess, openView, pushNotice, runDirectVoiceTurn, runState, sendChatMessage, setRules, settings.phoneNumber, settings.userName, setSettings, speakResponse]
+    [activeView, entitlement?.hasActiveSubscription, entitlement?.hasPremiumFeaturesAccess, openView, pushNotice, runDirectVoiceTurn, runState, sendChatMessage, setRules, settings.phoneNumber, settings.userName, setSettings, speakResponse]
   );
 
   studioCommandHandlerRef.current = (cmd: string, source: 'voice' | 'text' = 'voice') => {
@@ -1055,6 +1193,7 @@ export default function App() {
     const id = window.setInterval(() => {
       void recordTrialHeartbeat('voice', 10)
         .then((next) => {
+          if (!next) return;
           setEntitlement(next);
           if (!next.canUseAi) {
             activeFlagRef.current = false;
@@ -1141,6 +1280,7 @@ export default function App() {
     >
       {/* Google Gemini Running 4-Edge Border Lighting when ROSHNI is active */}
       <EdgeLightingOverlay enabled={settings.edgeLightingEnabled} runState={runState} />
+      <OfflineIndicator />
 
       {/* Screen Flashlight Overlay (Mobile Control fallback) */}
       {screenTorch && (
@@ -1252,7 +1392,12 @@ export default function App() {
           />
         )}
 
-        {activeView === 'scan' && <ScanView onThinkingChange={handleThinkingChange} />}
+        {activeView === 'scan' && (
+          <ScanView
+            assistantName={settings.assistantName}
+            onThinkingChange={handleThinkingChange}
+          />
+        )}
 
         {activeView === 'yaadein' && (
           <YaadeinView
@@ -1300,17 +1445,76 @@ export default function App() {
           />
         )}
 
-        {activeView === 'terminal' && (
+        {/* Subscription-Only Core Modules (Markets, Documents, Terminal, Browser, BHAPUMA Home) */}
+        {isSubscriptionOnlyView(activeView) && !entitlement?.hasActiveSubscription && (
+          <div data-testid="subscription-gate-screen" className="w-full px-3 pt-2 pb-24 space-y-4">
+            <button
+              type="button"
+              onClick={() => openView('home')}
+              className="neu-pill px-3.5 py-2 rounded-full text-xs font-bold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Back to Home
+            </button>
+
+            <div className="neu-card rounded-3xl p-5 border border-blue-400/35 space-y-4">
+              <div className="flex items-start gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-blue-500/15 text-blue-600 dark:text-sky-300 flex items-center justify-center shrink-0">
+                  <Lock className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <div className="text-[10px] font-mono font-bold text-blue-600 dark:text-sky-300 uppercase">
+                    Subscription Plan Required
+                  </div>
+                  <h1 className="text-lg font-extrabold text-slate-900 dark:text-white capitalize">
+                    {activeView === 'roshni-home' ? 'BHAPUMA Home' : activeView} Locked
+                  </h1>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Without a Subscription Plan, you get <strong>10 minutes/day Free</strong> for <strong>Voice Command &amp; Text Chat only</strong>.
+                  </p>
+                </div>
+              </div>
+
+              <div className="neu-inset rounded-2xl p-3.5 space-y-1.5 text-xs text-slate-700 dark:text-slate-200">
+                <p className="font-bold text-slate-900 dark:text-white">
+                  Unlock with Subscription Plan or Activate a License Key
+                </p>
+                <p className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
+                  Subscription Plans (NPR 111–9,631) unlock unlimited Voice &amp; Chat, Markets, Documents, Terminal, Browser, and BHAPUMA Home. Or activate an Admin License Key to unlock EVERYTHING (including all 18 Creation Studios).
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => openView('license')}
+                data-testid="sub-gate-go-plans-btn"
+                className="neu-btn-blue w-full py-3 rounded-2xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Unlock className="w-4 h-4" />
+                Activate License Key or Subscribe (NPR 111+)
+              </button>
+            </div>
+          </div>
+        )}
+
+        {entitlement?.hasActiveSubscription && activeView === 'terminal' && (
           <TerminalView onExecuteVoiceCommand={(q) => void executeCommand(q)} />
         )}
-        {activeView === 'browser' && (
+        {entitlement?.hasActiveSubscription && activeView === 'browser' && (
           <BrowserView onOpenResearch={(q) => openView('research-assistant', q)} />
         )}
-        {activeView === 'roshni-home' && <RoshniHomeView onNavigate={(v) => openView(v)} />}
-        {activeView === 'markets' && (
+        {entitlement?.hasActiveSubscription && activeView === 'roshni-home' && (
+          <RoshniHomeView onNavigate={(v) => openView(v)} />
+        )}
+        {entitlement?.hasActiveSubscription && activeView === 'markets' && (
           <MarketsView onOpenResearch={(q) => openView('research-assistant', q)} />
         )}
-        {activeView === 'documents' && <DocumentsView onNavigate={(v) => openView(v)} />}
+        {entitlement?.hasActiveSubscription && activeView === 'documents' && (
+          <DocumentsView
+            hasPremiumFeaturesAccess={Boolean(entitlement?.hasPremiumFeaturesAccess)}
+            onNavigate={(v) => openView(v)}
+          />
+        )}
         {activeView === 'pc-link' && <PcLinkView onNavigate={(v) => openView(v)} />}
 
         {/* 18 Creation Studios (strictly gated by separate 18 Premium Features payment) */}
@@ -1350,10 +1554,10 @@ export default function App() {
 
                   <div className="neu-inset rounded-2xl p-3.5 space-y-1.5 text-xs text-slate-700 dark:text-slate-200">
                     <p className="font-bold text-slate-900 dark:text-white">
-                      Separate 18 Premium Features Purchase Required
+                      License Key or Separate 18 Features Package Required
                     </p>
                     <p className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
-                      AI Subscription plans (1 Month, 3 Months, 6 Months, 9 Months, 1 Year, Lifetime) do not unlock the 18 Premium Features. All 18 features remain locked until separate payment is verified by Admin.
+                      Subscription Plans alone do not unlock the 18 Creation Studios. Purchase the 18 Premium Features package separately OR activate an Admin-issued License Key to unlock all features.
                     </p>
                     <p className="text-xs font-extrabold text-blue-700 dark:text-sky-300 pt-1">
                       {typeof pkgPrice === 'number' && pkgPrice > 0
@@ -1369,7 +1573,7 @@ export default function App() {
                     className="neu-btn-blue w-full py-3 rounded-2xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <Unlock className="w-4 h-4" />
-                    Go to Separate 18 Features Purchase
+                    Activate License Key / Buy 18 Features
                   </button>
                 </div>
               </div>

@@ -407,40 +407,60 @@ export function parseSmartLockCommand(input: string): SmartLockAction {
 
 export interface EdgeLightingFrame {
   angleDeg: number;
+  counterAngleDeg: number;
+  cometAngleDeg: number;
   hues: [number, number, number, number, number, number];
   glowOpacity: number;
   borderThicknessPx: number;
+  bloomBlurPx: number;
+  flareStrength: number;
   saturation: number;
   lightness: number;
 }
 
 /**
- * Generates Google Gemini-style running border hues (Google Blue, Cyan, Indigo,
- * Sparkle Violet, Rose-Magenta, and Teal shimmer) that glide smoothly along all 4 edges.
+ * Generates the latest Google Gemini Live / Edge Overlay multi-layer liquid aurora frame:
+ * - Primary liquid aurora rotation (Electric Blue -> Cyan -> Aqua Mint -> Iris Violet -> Rose -> Gold Spark)
+ * - Counter-rotating chromatic bloom & fast dual specular comet sweeps
+ * - Breathing edge glow depth that intensifies dynamically when thinking or speaking
  */
 export function computeEdgeLightingFrame(timeMs: number, isThinking: boolean): EdgeLightingFrame {
-  const speed = isThinking ? 0.16 : 0.065;
-  const angleDeg = (timeMs * speed) % 360;
-  const wave = Math.sin(timeMs * (isThinking ? 0.0085 : 0.0035));
-  const drift = Math.cos(timeMs * (isThinking ? 0.006 : 0.0025));
+  const speed = isThinking ? 0.19 : 0.085;
+  const counterSpeed = isThinking ? 0.26 : 0.11;
+  const cometSpeed = isThinking ? 0.36 : 0.15;
 
-  // Gemini signature palette hues smoothly oscillating inside Blue -> Cyan -> Indigo -> Violet -> Magenta
+  const angleDeg = (timeMs * speed) % 360;
+  const counterAngleDeg = (360 - ((timeMs * counterSpeed) % 360)) % 360;
+  const cometAngleDeg = (timeMs * cometSpeed + 42) % 360;
+
+  const wave = Math.sin(timeMs * (isThinking ? 0.009 : 0.0038));
+  const drift = Math.cos(timeMs * (isThinking ? 0.0065 : 0.0026));
+  const flare = 0.5 + 0.5 * Math.sin(timeMs * (isThinking ? 0.011 : 0.0044) + 1.1);
+
+  // Latest Gemini Intelligence aurora palette with organic golden-ratio wave drift
   const hues: [number, number, number, number, number, number] = [
-    Math.round(217 + wave * 12), // Google Blue (#4285F4)
-    Math.round(196 + drift * 10), // Luminous Cyan (#38BDF8)
-    Math.round(238 + wave * 14), // Gemini Indigo (#6366F1)
-    Math.round(272 + drift * 16), // Sparkle Violet (#A855F7)
-    Math.round(326 - wave * 14), // Soft Rose-Magenta (#EC4899)
-    Math.round(182 + wave * 10), // Aqua-Cyan shimmer (#22D3EE)
+    Math.round(215 + wave * 10),  // Gemini Electric Blue
+    Math.round(190 + drift * 9),  // Luminous Cyan
+    Math.round(160 + wave * 8),   // Aqua Mint Shimmer
+    Math.round(256 + drift * 12), // Gemini Iris-Violet
+    Math.round(326 - wave * 12),  // Sparkle Rose-Coral
+    Math.round(42 + drift * 8),   // Warm Gemini Gold Spark
   ];
+
+  const baseBlur = isThinking ? 18 : 13;
+  const bloomBlurPx = Math.round((baseBlur + wave * 2.2) * 10) / 10;
 
   return {
     angleDeg: Math.round(angleDeg * 10) / 10,
+    counterAngleDeg: Math.round(counterAngleDeg * 10) / 10,
+    cometAngleDeg: Math.round(cometAngleDeg * 10) / 10,
     hues,
-    glowOpacity: isThinking ? 0.92 + wave * 0.07 : 0.78 + wave * 0.08,
-    borderThicknessPx: isThinking ? 5 : 3.5,
-    saturation: isThinking ? 98 : 92,
-    lightness: isThinking ? 64 : 60,
+    glowOpacity: isThinking ? 0.94 + wave * 0.05 : 0.82 + wave * 0.07,
+    borderThicknessPx: isThinking ? 4.2 : 2.6,
+    bloomBlurPx,
+    flareStrength: Math.round((isThinking ? 0.72 + flare * 0.28 : 0.45 + flare * 0.25) * 100) / 100,
+    saturation: isThinking ? 98 : 94,
+    lightness: isThinking ? 65 : 61,
   };
 }
 

@@ -208,6 +208,12 @@ export const DEFAULT_SETTINGS: RoshniSettings = {
   batterySaver: false,
   wakeWordEnabled: true,
   autoMemory: true,
+  chargerVoiceAlerts: true,
+  lowBatteryAlerts: true,
+  lowBatteryThreshold: 20,
+  hourlyTimeAlerts: true,
+  messageArrivalAlerts: true,
+  backgroundCompanionEnabled: true,
 };
 
 export const DEFAULT_RULES: RoshniRule[] = [

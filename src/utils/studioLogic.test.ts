@@ -154,14 +154,18 @@ test('parseSmartLockCommand parses unlock, lock, pin, and timer commands', () =>
   assert.equal(timer.seconds, 120);
 });
 
-test('computeEdgeLightingFrame generates dynamic evolving hues and boosts intensity when thinking', () => {
+test('computeEdgeLightingFrame generates dynamic evolving hues, dual-comet angles, and boosts intensity when thinking', () => {
   const idleFrame1 = computeEdgeLightingFrame(1000, false);
   const idleFrame2 = computeEdgeLightingFrame(5000, false);
   const thinkingFrame = computeEdgeLightingFrame(5000, true);
 
   assert.notDeepEqual(idleFrame1.hues, idleFrame2.hues);
+  assert.notEqual(idleFrame1.counterAngleDeg, idleFrame2.counterAngleDeg);
+  assert.notEqual(idleFrame1.cometAngleDeg, idleFrame2.cometAngleDeg);
   assert.ok(thinkingFrame.borderThicknessPx > idleFrame2.borderThicknessPx);
   assert.ok(thinkingFrame.glowOpacity > idleFrame2.glowOpacity);
+  assert.ok(thinkingFrame.bloomBlurPx > idleFrame2.bloomBlurPx);
+  assert.ok(thinkingFrame.flareStrength >= idleFrame2.flareStrength);
 });
 
 test('backup bundle round-trip preserves ROSHNI rules, memories, and creations', () => {

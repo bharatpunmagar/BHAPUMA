@@ -41,7 +41,13 @@ export async function fetchEntitlement(): Promise<EntitlementState> {
   return res.json();
 }
 
-export async function recordTrialHeartbeat(mode: 'voice' | 'text', deltaSeconds: number): Promise<EntitlementState> {
+export async function recordTrialHeartbeat(
+  mode: 'voice' | 'text',
+  deltaSeconds: number
+): Promise<EntitlementState | null> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return null;
+  }
   const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
   const res = await fetch('/api/license/usage/heartbeat', {
     method: 'POST',

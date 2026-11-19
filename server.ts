@@ -7,6 +7,7 @@ import { detectVoiceStudioIntent, enforceHonorificNepali, pcm24kToWavBytes } fro
 import {
   consumeAiUsageOrReject,
   registerLicenseRoutes,
+  requireActiveSubscriptionOrReject,
   requirePremiumFeaturesOrReject,
   resolveRequestIdentity,
 } from './server/licenseEngine';
@@ -850,19 +851,22 @@ app.post('/api/ai/maps', async (req, res) => {
   }
 });
 
-// Deep Research Grounding endpoint (Studio #18 gated behind 18 Premium Features; Core Browser gated via subscription/trial)
+// Deep Research Grounding endpoint (Studio #18 gated behind 18 Premium Features; Core Browser/Markets gated behind Subscription Plan)
 app.post('/api/ai/research', async (req, res) => {
   try {
     const identity = await resolveRequestIdentity(req, res);
     const { query, urls = [], source } = req.body ?? {};
-    if (source !== 'core_browser') {
-      if (!requirePremiumFeaturesOrReject(identity, res)) {
+    if (source === 'core_browser' || source === 'core_markets') {
+      if (!requireActiveSubscriptionOrReject(identity, res)) {
         return;
       }
-    } else {
       const gate = consumeAiUsageOrReject(identity, 'text', 15);
       if (!gate.allowed) {
         res.status(gate.statusCode).json({ code: 'TRIAL_EXPIRED', error: gate.error, entitlement: gate.entitlement });
+        return;
+      }
+    } else {
+      if (!requirePremiumFeaturesOrReject(identity, res)) {
         return;
       }
     }

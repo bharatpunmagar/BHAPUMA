@@ -54,7 +54,9 @@ export function NavigationChrome({
   const isRunning = runState !== 'idle';
   const isStudioView = STUDIOS_CATALOG.some((s) => s.id === activeView);
   const hasPremiumAccess = Boolean(entitlement?.hasPremiumFeaturesAccess);
+  const hasSubAccess = Boolean(entitlement?.hasActiveSubscription);
   const assistantName = assistantNameOverride?.trim() || branding?.assistantName || 'ROSHNI';
+  const topTitle = activeView === 'scan' ? 'Scanner' : assistantName;
   const brandTagline = branding?.brandTagline || 'by BHARAT PUN MAGAR';
   const profileName = branding?.profileName || 'BHAPUMA';
   const footerText = branding?.footerText || 'v5.2.56 · BHARAT PUN MAGAR · BHAPUMA';
@@ -86,7 +88,7 @@ export function NavigationChrome({
             className="text-left cursor-pointer"
           >
             <span className="text-lg font-extrabold tracking-tight text-slate-900 dark:text-white font-display">
-              {assistantName}
+              {topTitle}
             </span>
           </button>
         </div>
@@ -205,12 +207,14 @@ export function NavigationChrome({
                   icon={Bot}
                   label="BHAPUMA Home"
                   active={activeView === 'roshni-home'}
+                  locked={!hasSubAccess}
                   onClick={() => navAndClose('roshni-home')}
                 />
                 <DrawerItem
                   icon={Mic}
                   label="Voice Command Hub"
                   active={activeView === 'voice-assistant'}
+                  locked={!hasPremiumAccess}
                   onClick={() => navAndClose('voice-assistant')}
                 />
               </div>
@@ -282,24 +286,28 @@ export function NavigationChrome({
                   icon={TrendingUp}
                   label="Markets"
                   active={activeView === 'markets'}
+                  locked={!hasSubAccess}
                   onClick={() => navAndClose('markets')}
                 />
                 <DrawerItem
                   icon={FileText}
                   label="Documents"
                   active={activeView === 'documents'}
+                  locked={!hasSubAccess}
                   onClick={() => navAndClose('documents')}
                 />
                 <DrawerItem
                   icon={Terminal}
                   label="Terminal"
                   active={activeView === 'terminal'}
+                  locked={!hasSubAccess}
                   onClick={() => navAndClose('terminal')}
                 />
                 <DrawerItem
                   icon={Globe}
                   label="Browser"
                   active={activeView === 'browser'}
+                  locked={!hasSubAccess}
                   onClick={() => navAndClose('browser')}
                 />
               </div>
@@ -408,12 +416,14 @@ function DrawerItem({
   icon: Icon,
   label,
   active,
+  locked,
   testId,
   onClick,
 }: {
   icon: typeof Home;
   label: string;
   active: boolean;
+  locked?: boolean;
   testId?: string;
   onClick: () => void;
 }) {
@@ -422,14 +432,17 @@ function DrawerItem({
       type="button"
       onClick={onClick}
       data-testid={testId}
-      className={`w-full px-3.5 py-2.5 rounded-2xl text-xs font-bold flex items-center gap-3 cursor-pointer ${
+      className={`w-full px-3.5 py-2.5 rounded-2xl text-xs font-bold flex items-center justify-between gap-2 cursor-pointer ${
         active
           ? 'neu-btn-blue text-white'
           : 'text-slate-800 dark:text-slate-100 hover:bg-white/40 dark:hover:bg-white/5'
       }`}
     >
-      <Icon className="w-4 h-4 shrink-0" />
-      <span className="truncate">{label}</span>
+      <span className="flex items-center gap-3 min-w-0">
+        <Icon className="w-4 h-4 shrink-0" />
+        <span className="truncate">{label}</span>
+      </span>
+      {locked && !active && <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />}
     </button>
   );
 }

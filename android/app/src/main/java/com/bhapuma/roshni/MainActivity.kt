@@ -6,9 +6,14 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.webkit.GeolocationPermissions
+import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -71,7 +76,11 @@ class MainActivity : AppCompatActivity() {
     settings.mediaPlaybackRequiresUserGesture = false
     settings.setGeolocationEnabled(true)
     settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+    settings.cacheMode =
+      if (isNetworkAvailable()) WebSettings.LOAD_DEFAULT else WebSettings.LOAD_CACHE_ELSE_NETWORK
     settings.userAgentString = "${settings.userAgentString} ROSHNI-BHAPUMA/5.2.56"
+
+    webView.addJavascriptInterface(BhapumaJsBridge(), "BhapumaNativeBridge")
 
     webView.webViewClient =
       object : WebViewClient() {
@@ -184,7 +193,46 @@ class MainActivity : AppCompatActivity() {
     )
 
     requestRoshniPermissions()
+    BhapumaCompanionService.startServiceSafe(this)
     webView.loadUrl(BuildConfig.ROSHNI_APP_URL)
+  }
+
+  private fun isNetworkAvailable(): Boolean {
+    return try {
+      val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+      val net = cm.activeNetwork ?: return false
+      val caps = cm.getNetworkCapabilities(net) ?: return false
+      caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  inner class BhapumaJsBridge {
+    @JavascriptInterface
+    fun syncCompanionConfig(jsonConfig: String) {
+      BhapumaCompanionService.saveCompanionPrefsJson(this@MainActivity, jsonConfig)
+      BhapumaCompanionService.startServiceSafe(this@MainActivity)
+    }
+
+    @JavascriptInterface
+    fun speakEnglish(text: String) {
+      BhapumaCompanionService.speakDirect(this@MainActivity, text)
+    }
+
+    @JavascriptInterface
+    fun startBackgroundCompanion() {
+      BhapumaCompanionService.startServiceSafe(this@MainActivity)
+    }
+
+    @JavascriptInterface
+    fun openNotificationAccessSettings() {
+      runOnUiThread {
+        try {
+          startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        } catch (_: Exception) {}
+      }
+    }
   }
 
   override fun onResume() {
@@ -209,14 +257,20 @@ class MainActivity : AppCompatActivity() {
   }
 
   private fun requestRoshniPermissions() {
+    val permissions =
+      mutableListOf(
+        Manifest.permission.RECORD_AUDIO,
+        Manifest.permission.CAMERA,
+        Manifest.permission.ACCESS_FINE_LOCATION,
+        Manifest.permission.ACCESS_COARSE_LOCATION
+      )
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      permissions.add(Manifest.permission.POST_NOTIFICATIONS)
+    }
     val needed =
-      listOf(
-          Manifest.permission.RECORD_AUDIO,
-          Manifest.permission.CAMERA,
-          Manifest.permission.ACCESS_FINE_LOCATION,
-          Manifest.permission.ACCESS_COARSE_LOCATION
-        )
-        .filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
+      permissions.filter {
+        ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+      }
 
     if (needed.isNotEmpty()) {
       permissionLauncher.launch(needed.toTypedArray())

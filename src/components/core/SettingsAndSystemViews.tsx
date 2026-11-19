@@ -26,6 +26,19 @@ import {
 } from '../../utils/aiPersonalization';
 import { buildGithubApkUrls } from '../../utils/studioLogic';
 import { buildAuthHeaders } from '../../utils/licenseApi';
+import {
+  formatChargerConnectedSpeech,
+  formatChargerDisconnectedSpeech,
+  formatHourlyTimeSpeech,
+  formatLowBatterySpeech,
+  formatPlatformMessageSpeech,
+  hasAndroidNativeBridge,
+  openAndroidNotificationAccess,
+  readCurrentBatterySnapshot,
+  requestCompanionNotificationPermission,
+  speakEnglishOfflineAlert,
+} from '../../utils/deviceCompanion';
+import { PWAInstallButton } from '../PWAStatusUI';
 import type { CoreViewId, RoshniRule, RoshniSettings } from '../../types/roshni';
 
 export function SettingsView({
@@ -375,7 +388,7 @@ export function SettingsView({
         {[
           {
             key: 'edgeLightingEnabled' as const,
-            label: `4-Edge Animated Border Lighting (Auto-runs when ${assistantDisplayName} is active)`,
+            label: `Gemini Latest 4-Edge Aurora Border Lighting (Auto-runs when ${assistantDisplayName} is active)`,
           },
           { key: 'darkMode' as const, label: 'Dark Mode' },
           { key: 'wakeWordEnabled' as const, label: `Continuous Voice Loop ("${assistantDisplayName}...")` },
@@ -403,6 +416,162 @@ export function SettingsView({
             </label>
           );
         })}
+      </section>
+
+      {/* Free Unlimited Offline & Background Companion Alerts */}
+      <section
+        data-testid="settings-free-companion-alerts"
+        className="neu-card rounded-3xl p-5 space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+              Free Unlimited Background &amp; Offline Alerts (English Voice)
+            </h2>
+            <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+              Works free &amp; unlimited (zero 10-min trial usage), even offline or when app is closed after AI setup.
+            </p>
+          </div>
+          <span className="neu-pill px-2.5 py-1 rounded-full text-[10px] font-extrabold text-emerald-700 dark:text-emerald-300">
+            FREE · OFFLINE READY
+          </span>
+        </div>
+
+        <div className="space-y-2.5">
+          {[
+            {
+              key: 'backgroundCompanionEnabled' as const,
+              label: 'Keep Background & App-Off Companion Service Active',
+              defaultVal: true,
+            },
+            {
+              key: 'chargerVoiceAlerts' as const,
+              label: 'Charger Connect & Disconnect English Voice + Battery %',
+              defaultVal: true,
+            },
+            {
+              key: 'lowBatteryAlerts' as const,
+              label: 'Low Battery Voice Warning (Even When App Is Off)',
+              defaultVal: true,
+            },
+            {
+              key: 'hourlyTimeAlerts' as const,
+              label: 'Hourly Clock Voice Chime ("It is 1 o\'clock", "It is 2 o\'clock")',
+              defaultVal: true,
+            },
+            {
+              key: 'messageArrivalAlerts' as const,
+              label: 'Incoming Message Voice Alert Across All Platforms',
+              defaultVal: true,
+            },
+          ].map((item) => {
+            const checked = settings[item.key] ?? item.defaultVal;
+            return (
+              <label
+                key={item.key}
+                className="neu-inset rounded-2xl px-4 py-3 flex items-center justify-between gap-3 cursor-pointer"
+              >
+                <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                  {item.label}
+                </span>
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  data-testid={`toggle-${item.key}`}
+                  onChange={(e) => onUpdate({ [item.key]: e.target.checked })}
+                  className="w-4 h-4 accent-blue-600 cursor-pointer"
+                />
+              </label>
+            );
+          })}
+
+          <label className="neu-inset rounded-2xl px-4 py-3 flex items-center justify-between gap-3">
+            <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+              Low Battery Alert Threshold
+            </span>
+            <select
+              value={settings.lowBatteryThreshold ?? 20}
+              onChange={(e) => onUpdate({ lowBatteryThreshold: Number(e.target.value) })}
+              className="neu-pill rounded-xl px-3 py-1 text-xs font-bold text-slate-900 dark:text-white"
+            >
+              <option value={15}>15%</option>
+              <option value={20}>20%</option>
+              <option value={25}>25%</option>
+              <option value={30}>30%</option>
+            </select>
+          </label>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="test-charger-alert-btn"
+            onClick={() => {
+              void readCurrentBatterySnapshot().then((snap) => {
+                const pct = snap?.percent ?? 82;
+                const msg = snap?.charging
+                  ? formatChargerConnectedSpeech(pct)
+                  : formatChargerDisconnectedSpeech(pct);
+                void speakEnglishOfflineAlert(msg);
+              });
+            }}
+            className="neu-pill px-3 py-2 rounded-xl text-[11px] font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
+          >
+            Test Charger Voice
+          </button>
+
+          <button
+            type="button"
+            data-testid="test-hourly-chime-btn"
+            onClick={() => {
+              const now = new Date();
+              void speakEnglishOfflineAlert(formatHourlyTimeSpeech(now));
+            }}
+            className="neu-pill px-3 py-2 rounded-xl text-[11px] font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
+          >
+            Test Clock Chime
+          </button>
+
+          <button
+            type="button"
+            data-testid="test-low-battery-btn"
+            onClick={() => {
+              void speakEnglishOfflineAlert(
+                formatLowBatterySpeech(settings.lowBatteryThreshold ?? 20)
+              );
+            }}
+            className="neu-pill px-3 py-2 rounded-xl text-[11px] font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
+          >
+            Test Low Battery
+          </button>
+
+          <button
+            type="button"
+            data-testid="test-message-alert-btn"
+            onClick={() => {
+              void speakEnglishOfflineAlert(formatPlatformMessageSpeech('WhatsApp'));
+            }}
+            className="neu-pill px-3 py-2 rounded-xl text-[11px] font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
+          >
+            Test Message Alert
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (hasAndroidNativeBridge()) {
+                openAndroidNotificationAccess();
+              } else {
+                void requestCompanionNotificationPermission();
+              }
+            }}
+            className="neu-btn-blue px-3 py-2 rounded-xl text-[11px] font-bold cursor-pointer"
+          >
+            {hasAndroidNativeBridge() ? 'Grant Message Read Access' : 'Enable Alert Permissions'}
+          </button>
+
+          <PWAInstallButton />
+        </div>
       </section>
     </div>
   );
@@ -628,6 +797,7 @@ export function BrowserView({ onOpenResearch }: { onOpenResearch: (q: string) =>
   const [query, setQuery] = useState('');
   const [summary, setSummary] = useState('');
   const [sources, setSources] = useState<Array<{ title: string; uri: string }>>([]);
+  const [errorMsg, setErrorMsg] = useState('');
   const [loading, setLoading] = useState(false);
 
   const searchWeb = async (e: FormEvent) => {
@@ -635,6 +805,7 @@ export function BrowserView({ onOpenResearch }: { onOpenResearch: (q: string) =>
     const q = query.trim();
     if (!q) return;
     setLoading(true);
+    setErrorMsg('');
     try {
       const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
       const res = await fetch('/api/ai/research', {
@@ -644,8 +815,14 @@ export function BrowserView({ onOpenResearch }: { onOpenResearch: (q: string) =>
         body: JSON.stringify({ source: 'core_browser', query: q }),
       });
       const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(data?.error || 'Could not run web search.');
+        return;
+      }
       setSummary(data.text || '');
       setSources(Array.isArray(data.sources) ? data.sources : []);
+    } catch {
+      setErrorMsg('Network error while searching.');
     } finally {
       setLoading(false);
     }
@@ -678,6 +855,12 @@ export function BrowserView({ onOpenResearch }: { onOpenResearch: (q: string) =>
           </button>
         </form>
       </div>
+
+      {errorMsg && (
+        <div className="neu-card rounded-2xl p-4 text-xs font-semibold text-rose-600 dark:text-rose-400">
+          {errorMsg}
+        </div>
+      )}
 
       {summary && (
         <div className="neu-card rounded-3xl p-5 space-y-3">
@@ -761,13 +944,52 @@ export function RoshniHomeView({ onNavigate }: { onNavigate: (v: CoreViewId) => 
   );
 }
 
-export function MarketsView({ onOpenResearch }: { onOpenResearch: (q: string) => void }) {
+export function MarketsView({
+  onOpenResearch,
+}: {
+  onOpenResearch?: (q: string) => void;
+}) {
+  const [selectedSymbol, setSelectedSymbol] = useState<string>('');
+  const [brief, setBrief] = useState<string>('');
+  const [sources, setSources] = useState<Array<{ title: string; uri: string }>>([]);
+  const [loadingSymbol, setLoadingSymbol] = useState<string>('');
+  const [errorMsg, setErrorMsg] = useState<string>('');
+
   const items = [
-    { symbol: 'NEPSE', name: 'Nepal Stock Index', note: 'Live web research via ROSHNI' },
-    { symbol: 'BTC / USD', name: 'Bitcoin', note: 'Tap for grounded AI brief' },
-    { symbol: 'GOLD', name: 'Gold Spot', note: 'Global bullion snapshot' },
+    { symbol: 'NEPSE', name: 'Nepal Stock Index', note: 'Live Nepal market brief' },
+    { symbol: 'BTC / USD', name: 'Bitcoin', note: 'Live crypto price & trend' },
+    { symbol: 'GOLD', name: 'Gold Spot', note: 'Nepal & global bullion brief' },
     { symbol: 'NIFTY 50', name: 'NSE India', note: 'Market summary & movers' },
   ];
+
+  const loadMarketBrief = async (symbol: string, name: string) => {
+    setSelectedSymbol(symbol);
+    setLoadingSymbol(symbol);
+    setErrorMsg('');
+    try {
+      const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
+      const res = await fetch('/api/ai/research', {
+        method: 'POST',
+        headers,
+        credentials: 'include',
+        body: JSON.stringify({
+          source: 'core_markets',
+          query: `${name} (${symbol}) latest price and market update today`,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(data?.error || 'Could not load live market update.');
+        return;
+      }
+      setBrief(data.text || 'Market brief ready.');
+      setSources(Array.isArray(data.sources) ? data.sources : []);
+    } catch {
+      setErrorMsg('Network error loading live market update.');
+    } finally {
+      setLoadingSymbol('');
+    }
+  };
 
   return (
     <div className="max-w-3xl mx-auto px-4 pt-3 pb-28 space-y-4">
@@ -777,7 +999,7 @@ export function MarketsView({ onOpenResearch }: { onOpenResearch: (q: string) =>
           Markets Watchlist
         </h1>
         <p className="text-xs text-slate-600 dark:text-slate-300">
-          Tap any asset to run live Google Search grounded research in ROSHNI Research Assistant.
+          Included in your Subscription Plan — tap any market for live grounded price &amp; trend updates.
         </p>
       </div>
 
@@ -786,35 +1008,120 @@ export function MarketsView({ onOpenResearch }: { onOpenResearch: (q: string) =>
           <button
             key={it.symbol}
             type="button"
-            onClick={() => onOpenResearch(`${it.name} (${it.symbol}) latest price and market update today`)}
+            onClick={() => void loadMarketBrief(it.symbol, it.name)}
+            disabled={loadingSymbol === it.symbol}
             className="neu-card rounded-3xl p-4 text-left space-y-1 hover:ring-1 hover:ring-blue-400 cursor-pointer"
           >
             <div className="text-sm font-bold text-slate-900 dark:text-white">{it.symbol}</div>
             <div className="text-xs text-slate-600 dark:text-slate-300">{it.name}</div>
             <div className="text-[11px] text-blue-600 dark:text-sky-400 font-semibold pt-1">
-              Get Live Brief
+              {loadingSymbol === it.symbol ? 'Fetching live brief...' : it.note}
             </div>
           </button>
         ))}
       </div>
+
+      {errorMsg && (
+        <div className="neu-card rounded-2xl p-4 text-xs font-semibold text-rose-600 dark:text-rose-400">
+          {errorMsg}
+        </div>
+      )}
+
+      {brief && (
+        <div className="neu-card rounded-3xl p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-extrabold text-slate-900 dark:text-white">
+              {selectedSymbol} Live Market Brief
+            </h2>
+            {onOpenResearch && (
+              <button
+                type="button"
+                onClick={() => onOpenResearch(`${selectedSymbol} deep market analysis`)}
+                className="text-[11px] font-bold text-blue-600 dark:text-sky-400 cursor-pointer"
+              >
+                Open in Studio #18
+              </button>
+            )}
+          </div>
+          <div className="text-xs text-slate-800 dark:text-slate-100 whitespace-pre-wrap leading-relaxed">
+            {brief}
+          </div>
+          {sources.length > 0 && (
+            <div className="space-y-1 pt-2 border-t border-slate-300/30 dark:border-slate-700/40">
+              {sources.map((s, idx) => (
+                <a
+                  key={idx}
+                  href={s.uri}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="block text-[11px] text-blue-600 dark:text-sky-400 hover:underline truncate"
+                >
+                  {s.title} — {s.uri}
+                </a>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
 
-export function DocumentsView({ onNavigate }: { onNavigate: (v: CoreViewId) => void }) {
+export function DocumentsView({
+  hasPremiumFeaturesAccess = false,
+  onNavigate,
+}: {
+  hasPremiumFeaturesAccess?: boolean;
+  onNavigate: (v: CoreViewId) => void;
+}) {
+  const [noteText, setNoteText] = useState('');
+
   return (
     <div className="max-w-3xl mx-auto px-4 pt-3 pb-28 space-y-4">
-      <h1 className="text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
-        <FileText className="w-5 h-5 text-blue-600" />
-        Documents & Workspace
-      </h1>
+      <div>
+        <h1 className="text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
+          <FileText className="w-5 h-5 text-blue-600" />
+          Documents &amp; Workspace
+        </h1>
+        <p className="text-xs text-slate-600 dark:text-slate-300">
+          Quick Document Scratchpad &amp; Saved Creations included in Subscription Plans. Studios #16 &amp; #17 require the separate 18 Premium Features package.
+        </p>
+      </div>
+
+      <div className="neu-card rounded-3xl p-4 space-y-2.5">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-bold text-slate-900 dark:text-white">Quick Document Draft</span>
+          <span className="text-[10px] font-mono text-slate-500">{noteText.length} chars</span>
+        </div>
+        <textarea
+          rows={4}
+          value={noteText}
+          onChange={(e) => setNoteText(e.target.value)}
+          placeholder="Write notes, scripts, or draft documents..."
+          className="neu-inset w-full rounded-2xl p-3 text-xs text-slate-900 dark:text-white focus:outline-none"
+        />
+      </div>
+
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <button
+          type="button"
+          onClick={() => onNavigate('yaadein')}
+          className="neu-card rounded-3xl p-5 text-left space-y-2 cursor-pointer"
+        >
+          <div className="font-bold text-slate-900 dark:text-white">Saved Creations</div>
+          <p className="text-xs text-slate-600 dark:text-slate-300">Open all saved builds &amp; backup bundles.</p>
+        </button>
         <button
           type="button"
           onClick={() => onNavigate('file-analyzer')}
           className="neu-card rounded-3xl p-5 text-left space-y-2 cursor-pointer"
         >
-          <div className="font-bold text-slate-900 dark:text-white">AI File Analyzer</div>
+          <div className="flex items-center justify-between gap-1">
+            <span className="font-bold text-slate-900 dark:text-white">AI File Analyzer</span>
+            {!hasPremiumFeaturesAccess && (
+              <span className="text-[10px] font-bold text-amber-600 dark:text-amber-300">18 Features</span>
+            )}
+          </div>
           <p className="text-xs text-slate-600 dark:text-slate-300">Upload PDF, image, CSV, audio, or source code.</p>
         </button>
         <button
@@ -822,16 +1129,13 @@ export function DocumentsView({ onNavigate }: { onNavigate: (v: CoreViewId) => v
           onClick={() => onNavigate('workspace-tools')}
           className="neu-card rounded-3xl p-5 text-left space-y-2 cursor-pointer"
         >
-          <div className="font-bold text-slate-900 dark:text-white">Workspace Vault</div>
-          <p className="text-xs text-slate-600 dark:text-slate-300">Docs, Sheets, Slides, Gmail & Calendar tools.</p>
-        </button>
-        <button
-          type="button"
-          onClick={() => onNavigate('yaadein')}
-          className="neu-card rounded-3xl p-5 text-left space-y-2 cursor-pointer"
-        >
-          <div className="font-bold text-slate-900 dark:text-white">Saved Creations</div>
-          <p className="text-xs text-slate-600 dark:text-slate-300">Open all saved builds & backup bundles.</p>
+          <div className="flex items-center justify-between gap-1">
+            <span className="font-bold text-slate-900 dark:text-white">Workspace Vault</span>
+            {!hasPremiumFeaturesAccess && (
+              <span className="text-[10px] font-bold text-amber-600 dark:text-amber-300">18 Features</span>
+            )}
+          </div>
+          <p className="text-xs text-slate-600 dark:text-slate-300">Docs, Sheets, Slides, Gmail &amp; Calendar tools.</p>
         </button>
       </div>
     </div>

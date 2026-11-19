@@ -34,6 +34,7 @@ import {
   generateLicenseKey,
   getKathmanduDateKey,
   hasDuplicateTransaction,
+  hasLicenseKeyFullUnlock,
   hasPendingPaymentForSubject,
   isSubscriptionExpired,
   LIFETIME_DAILY_FAIR_USE_REQUESTS,
@@ -542,10 +543,45 @@ function findPremiumAccessForIdentity(
   return null;
 }
 
+export function hasActiveSubscriptionForIdentity(identity: RequestIdentity): boolean {
+  const db = loadDb();
+  const { license } = findActiveLicenseForIdentity(db, identity);
+  const subRecord = findSubscriptionRecordForIdentity(db, identity);
+  const activeSubValid = Boolean(
+    subRecord && subRecord.status === 'active' && !isSubscriptionExpired(subRecord)
+  );
+  return Boolean(license || activeSubValid);
+}
+
+export function requireActiveSubscriptionOrReject(
+  identity: RequestIdentity,
+  res: Response
+): boolean {
+  if (hasActiveSubscriptionForIdentity(identity)) {
+    return true;
+  }
+  res.status(403).json({
+    code: 'SUBSCRIPTION_REQUIRED',
+    error:
+      'Active Subscription Plan required (NPR 111–9,631). Free daily 10-minute trial includes Voice Command & Chat only.',
+  });
+  return false;
+}
+
+function hasFullLicenseKeyAccess(db: PersistedDb, identity: RequestIdentity): boolean {
+  const { license } = findActiveLicenseForIdentity(db, identity);
+  const subRec = findSubscriptionRecordForIdentity(db, identity);
+  return hasLicenseKeyFullUnlock({
+    license,
+    subscription: subRec,
+  });
+}
+
 export function hasPremiumFeaturesAccess(identity: RequestIdentity): boolean {
   const db = loadDb();
   const rec = findPremiumAccessForIdentity(db, identity);
-  return Boolean(rec?.hasAccess);
+  if (rec?.hasAccess) return true;
+  return hasFullLicenseKeyAccess(db, identity);
 }
 
 export function requirePremiumFeaturesOrReject(
@@ -558,7 +594,7 @@ export function requirePremiumFeaturesOrReject(
   res.status(403).json({
     code: 'PREMIUM_FEATURES_LOCKED',
     error:
-      '18 Premium Features are locked. These features are NOT included in subscription plans and require a separate verified purchase.',
+      '18 Premium Features are locked. Activate a License Key to unlock all features, or purchase the 18 Features package separately.',
   });
   return false;
 }
@@ -678,7 +714,8 @@ export function computeEntitlementState(identity: RequestIdentity): EntitlementS
     };
   }
 
-  // Build Separate 18 Premium Features Access Status
+  // Build Separate 18 Premium Features Access Status (unlocked via separate purchase OR active License Key)
+  const fullLicenseUnlocked = hasFullLicenseKeyAccess(db, identity);
   let premiumStatusSummary: EntitlementState['premiumFeaturesStatus'];
   if (premRecord?.hasAccess) {
     premiumStatusSummary = {
@@ -686,6 +723,13 @@ export function computeEntitlementState(identity: RequestIdentity): EntitlementS
       purchaseStatus: premRecord.purchaseStatus,
       pricePaidNpr: premRecord.pricePaidNpr,
       unlockedAtIso: premRecord.unlockedAtIso,
+    };
+  } else if (fullLicenseUnlocked) {
+    premiumStatusSummary = {
+      hasAccess: true,
+      purchaseStatus: 'granted_by_admin',
+      pricePaidNpr: null,
+      unlockedAtIso: subRecord?.activatedAtIso || license?.activatedAtIso || '',
     };
   } else if (pendingPremPay) {
     premiumStatusSummary = {
@@ -741,6 +785,7 @@ export function computeEntitlementState(identity: RequestIdentity): EntitlementS
   return {
     canUseAi,
     accessReason,
+    hasActiveSubscription,
     deviceHash: identity.deviceHash,
     trial,
     subscriptionStatus: subStatusSummary,
@@ -1082,7 +1127,7 @@ export function registerLicenseRoutes(app: import('express').Express) {
       deviceHash: identity.deviceHash,
       customerName: lic.assignedToName || customerName || 'Customer',
       action: 'activated',
-      detail: `Bound ${deviceLabel} (${lic.boundDevices.length}/${lic.maxDevices}) · Subscription only`,
+      detail: `Bound ${deviceLabel} (${lic.boundDevices.length}/${lic.maxDevices}) · Full License Access`,
       createdAt: nowIso,
     });
     db.activations = db.activations.slice(0, 500);
@@ -1090,7 +1135,7 @@ export function registerLicenseRoutes(app: import('express').Express) {
     saveDb(db);
     res.json({
       ok: true,
-      message: `Activated ${lic.planName} subscription! (18 Premium Features require separate purchase.)`,
+      message: `Activated ${lic.planName} License Key! All features (Subscription tools & all 18 Creation Studios) are unlocked.`,
       entitlement: computeEntitlementState(identity),
     });
   });
@@ -1320,6 +1365,7 @@ export function registerLicenseRoutes(app: import('express').Express) {
         activatedAtIso: '',
         expiresAtIso: '',
         createdByUid: identity.user!.uid,
+        grantsAllFeatures: true,
         createdAt: nowIso,
         updatedAt: nowIso,
       };
@@ -1563,6 +1609,7 @@ export function registerLicenseRoutes(app: import('express').Express) {
       activatedAtIso: subRecord.activatedAtIso,
       expiresAtIso: subRecord.expiresAtIso,
       createdByUid: identity.user!.uid,
+      grantsAllFeatures: false,
       createdAt: nowIso,
       updatedAt: nowIso,
     };
