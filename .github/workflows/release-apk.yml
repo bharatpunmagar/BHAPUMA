@@ -32,11 +32,24 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v5
         with:
-          node-version: '22'
+          node-version: '24'
 
       - name: Install & verify ROSHNI web app
         run: |
-          npm install --legacy-peer-deps --no-audit --no-fund
+          npm config set fetch-retries 5
+          npm config set fetch-retry-mintimeout 2000
+          npm config set fetch-retry-maxtimeout 20000
+          for attempt in 1 2 3; do
+            if npm install --legacy-peer-deps --no-audit --no-fund; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            echo "Transient npm install failure (attempt $attempt), retrying in 5s..."
+            npm cache clean --force || true
+            sleep 5
+          done
           ./node_modules/.bin/tsx --test src/utils/*.test.ts
           npm run lint
           npm run build
