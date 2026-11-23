@@ -27,10 +27,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: '22'
 
@@ -68,7 +68,7 @@ jobs:
           ls -la "$SDK_ROOT/platforms" "$SDK_ROOT/build-tools"
 
       - name: Setup Gradle 8.7
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '8.7'
 
@@ -113,7 +113,7 @@ jobs:
           cp "$DEBUG_APK" ../release-artifacts/BHAPUMA-v5.2.56-debug.apk
 
       - name: Upload APK build artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: BHAPUMA-Android-APKs
           path: release-artifacts/*.apk
@@ -128,7 +128,7 @@ jobs:
           fi
 
       - name: Publish GitHub Release with APK
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: "BHAPUMA ${{ steps.meta.outputs.tag }} — Android APK"
