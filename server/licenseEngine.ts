@@ -172,6 +172,12 @@ function loadDb(): PersistedDb {
       const initial = createInitialDb();
       const migratedPlans = migrateCatalogToV2(parsed.plans, parsed.catalogVersion);
       const singleAdminList = [SUPER_ADMIN_EMAIL.toLowerCase()];
+      const brandingLogoNeedsMigration = Boolean(
+        parsed.branding &&
+          (!parsed.branding.logoUrl?.trim() ||
+            parsed.branding.logoUrl.includes('0822a864.png') ||
+            parsed.branding.logoUrl.includes('file_0000000021e082118a132b68ad36aef7_8dcab798.png'))
+      );
       const needsMigrationSave =
         parsed.catalogVersion !== SUBSCRIPTION_CATALOG_VERSION ||
         JSON.stringify(parsed.plans || []) !== JSON.stringify(migratedPlans) ||
@@ -180,6 +186,7 @@ function loadDb(): PersistedDb {
         !parsed.subscriptionsBySubject ||
         !parsed.premiumAccessBySubject ||
         !parsed.knownUsers ||
+        brandingLogoNeedsMigration ||
         JSON.stringify(parsed.adminEmails || []) !== JSON.stringify(singleAdminList) ||
         (Array.isArray(parsed.adminUids) && parsed.adminUids.length > 0);
 
@@ -246,7 +253,8 @@ function loadDb(): PersistedDb {
               ...parsed.branding,
               logoUrl:
                 !parsed.branding.logoUrl?.trim() ||
-                parsed.branding.logoUrl.includes('0822a864.png')
+                parsed.branding.logoUrl.includes('0822a864.png') ||
+                parsed.branding.logoUrl.includes('file_0000000021e082118a132b68ad36aef7_8dcab798.png')
                   ? initial.branding.logoUrl
                   : parsed.branding.logoUrl,
             }

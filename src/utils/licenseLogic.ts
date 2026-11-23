@@ -385,7 +385,7 @@ export function computeAdminRevenue(
 }
 
 export const DEFAULT_APP_LOGO_URL =
-  '/assets/aistudio/file_0000000021e082118a132b68ad36aef7_8dcab798.png';
+  '/assets/aistudio/file_00000000f4448211968ddbb824714066_13770536.png';
 
 export const DEFAULT_BRANDING: BrandingConfig = {
   assistantName: 'ROSHNI',

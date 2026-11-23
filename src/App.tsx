@@ -1586,7 +1586,7 @@ export default function App() {
                   className="neu-pill px-3.5 py-2 rounded-full text-xs font-bold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
-                  Back to 18+ Studios
+                  Back to PREMIUM BHAPUMA STUDIO
                 </button>
 
                 <div className="neu-card rounded-3xl p-5 border border-amber-400/40 space-y-4">

@@ -58,8 +58,10 @@ export function LaunchSplashScreen({ onFinish }: LaunchSplashScreenProps) {
           />
           <div className="relative w-[74px] h-[74px] rounded-2xl overflow-hidden shadow-[0_0_32px_rgba(96,165,250,0.65)] ring-1 ring-sky-300/40 bg-[#030612] flex items-center justify-center">
             <img
-              src="/assets/aistudio/file_0000000021e082118a132b68ad36aef7_8dcab798.png"
+              src="/assets/aistudio/file_00000000f4448211968ddbb824714066_13770536.png"
               alt="BHAPUMA"
+              loading="eager"
+              decoding="sync"
               className="w-full h-full object-cover"
             />
           </div>

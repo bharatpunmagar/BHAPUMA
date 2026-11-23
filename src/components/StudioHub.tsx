@@ -48,7 +48,7 @@ export function StudioHub({
         <div className="flex items-start justify-between gap-2">
           <div>
             <p className="text-[10px] font-semibold tracking-wide text-blue-600 dark:text-blue-400">
-              BHAPUMA · 18+ STUDIOS
+              PREMIUM BHAPUMA STUDIO
             </p>
             <h1 className="text-xl font-bold text-slate-900 dark:text-white">
               ROSHNI Creation Studios
@@ -133,7 +133,7 @@ export function StudioHub({
           </div>
           <div className="min-w-0">
             <div className="text-sm font-bold text-slate-900 dark:text-white truncate">
-              18+ Creation Features
+              PREMIUM BHAPUMA STUDIO
             </div>
             <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
               {showList

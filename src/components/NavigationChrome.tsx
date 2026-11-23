@@ -173,7 +173,7 @@ export function NavigationChrome({
                     <img
                       src={
                         branding?.logoUrl ||
-                        '/assets/aistudio/file_0000000021e082118a132b68ad36aef7_8dcab798.png'
+                        '/assets/aistudio/file_00000000f4448211968ddbb824714066_13770536.png'
                       }
                       alt="BHAPUMA"
                       className="w-full h-full object-cover"
@@ -229,23 +229,23 @@ export function NavigationChrome({
                 />
               </div>
 
-              {/* CREATION STUDIOS Section (18+ Capabilities — single option collapsed behind arrow until tapped) */}
+              {/* CREATION STUDIOS Section (single option collapsed behind arrow until tapped) */}
               <div className="space-y-1">
                 <div className="px-2 text-[10px] font-bold tracking-wider text-slate-500 uppercase">
-                  CREATION STUDIOS (18+)
+                  CREATION STUDIOS
                 </div>
                 <button
                   type="button"
                   onClick={() => setStudiosExpanded((prev) => !prev)}
                   aria-expanded={studiosExpanded}
                   data-testid="drawer-studios-arrow-btn"
-                  className={`w-full px-3.5 py-2.5 rounded-2xl text-xs font-bold flex items-center justify-between gap-2 cursor-pointer ${
+                  className={`w-full px-3 py-2.5 rounded-2xl text-[11px] font-extrabold tracking-tight flex items-center justify-between gap-1.5 cursor-pointer ${
                     activeView === 'studio-hub' || isStudioView
                       ? 'neu-btn-blue text-white'
                       : 'text-slate-800 dark:text-slate-100 hover:bg-white/40 dark:hover:bg-white/5'
                   }`}
                 >
-                  <span className="flex items-center gap-3 min-w-0">
+                  <span className="flex items-center gap-2 min-w-0">
                     <Sparkles
                       className={`w-4 h-4 shrink-0 ${
                         activeView === 'studio-hub' || isStudioView
@@ -253,9 +253,9 @@ export function NavigationChrome({
                           : 'text-blue-600 dark:text-sky-400'
                       }`}
                     />
-                    <span className="truncate">18+ Features List</span>
+                    <span className="whitespace-nowrap">PREMIUM BHAPUMA STUDIO</span>
                   </span>
-                  <span className="flex items-center gap-1.5 shrink-0">
+                  <span className="flex items-center gap-1 shrink-0">
                     {!hasPremiumAccess && <Lock className="w-3.5 h-3.5 text-amber-500" />}
                     {studiosExpanded ? (
                       <ChevronDown className="w-4 h-4 shrink-0 opacity-80" />

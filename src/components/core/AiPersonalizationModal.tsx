@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Bell, Check, Sparkles, User, Volume2 } from 'lucide-react';
+import { Bell, Check, User, Volume2 } from 'lucide-react';
 import type { RoshniSettings } from '../../types/roshni';
 import {
   AI_NAME_SUGGESTIONS,
@@ -86,8 +86,12 @@ export function AiPersonalizationModal({
         className="w-full max-w-[390px] bg-[#e6eefc] dark:bg-[#131b2c] rounded-[28px] shadow-2xl border border-white/60 dark:border-slate-700/60 p-5 space-y-4 my-auto"
       >
         <div className="text-center space-y-1.5">
-          <div className="mx-auto w-11 h-11 rounded-2xl neu-btn-blue flex items-center justify-center shadow-md">
-            <Sparkles className="w-5 h-5 text-white" />
+          <div className="mx-auto w-12 h-12 rounded-2xl overflow-hidden bg-[#030612] shadow-md ring-1 ring-blue-300/40 flex items-center justify-center">
+            <img
+              src="/assets/aistudio/file_00000000f4448211968ddbb824714066_13770536.png"
+              alt="BHAPUMA"
+              className="w-full h-full object-cover"
+            />
           </div>
           <div className="text-[10px] font-mono font-bold tracking-widest uppercase text-blue-700 dark:text-sky-400">
             BHAPUMA AI SETUP

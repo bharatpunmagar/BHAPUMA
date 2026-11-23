@@ -345,7 +345,7 @@ test('hasAllFeaturesAccess unlocks 18 Creation Studios automatically on ANY acti
 test('DEFAULT_BRANDING uses uploaded BHAPUMA logo and WhatsApp proof URL includes support number', () => {
   assert.equal(
     DEFAULT_BRANDING.logoUrl,
-    '/assets/aistudio/file_0000000021e082118a132b68ad36aef7_8dcab798.png'
+    '/assets/aistudio/file_00000000f4448211968ddbb824714066_13770536.png'
   );
   assert.equal(DEFAULT_BRANDING.logoUrl, DEFAULT_APP_LOGO_URL);
   assert.equal(DEFAULT_BRANDING.profileName, 'BHAPUMA');

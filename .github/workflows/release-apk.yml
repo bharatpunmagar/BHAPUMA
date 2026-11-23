@@ -37,7 +37,7 @@ jobs:
       - name: Install & verify ROSHNI web app
         run: |
           npm install --legacy-peer-deps --no-audit --no-fund
-          ./node_modules/.bin/tsx --test src/utils/studioLogic.test.ts
+          ./node_modules/.bin/tsx --test src/utils/*.test.ts
           npm run lint
           npm run build
 
