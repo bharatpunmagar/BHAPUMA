@@ -24,19 +24,25 @@ import {
   type AiGender,
   type AiVoiceName,
 } from '../../utils/aiPersonalization';
-import { buildGithubApkUrls } from '../../utils/studioLogic';
+import { buildGithubApkUrls, OFFICIAL_APK_LOGO_URL } from '../../utils/studioLogic';
+import { HomeOrbCustomizerPanel } from '../HomeOrbCustomizer';
 import { buildAuthHeaders } from '../../utils/licenseApi';
 import {
+  formatBatteryFullSpeech,
   formatChargerConnectedSpeech,
   formatChargerDisconnectedSpeech,
   formatHourlyTimeSpeech,
+  formatInternetConnectedSpeech,
+  formatInternetDisconnectedSpeech,
   formatLowBatterySpeech,
   formatPlatformMessageSpeech,
+  getOfflineNepaliCacheCount,
   hasAndroidNativeBridge,
   openAndroidNotificationAccess,
+  prewarmOfflineNepaliVoiceCache,
   readCurrentBatterySnapshot,
   requestCompanionNotificationPermission,
-  speakEnglishOfflineAlert,
+  speakNepaliOfflineAlert,
 } from '../../utils/deviceCompanion';
 import { PWAInstallButton } from '../PWAStatusUI';
 import type { CoreViewId, RoshniRule, RoshniSettings } from '../../types/roshni';
@@ -50,6 +56,8 @@ export function SettingsView({
 }) {
   const aiGender: AiGender = settings.aiGender ?? inferGenderFromVoice(settings.voiceName);
   const assistantDisplayName = settings.assistantName?.trim() || 'ROSHNI';
+  const [cacheCount, setCacheCount] = useState<number | null>(null);
+  const [cachingVoices, setCachingVoices] = useState(false);
 
   const handleAiGenderSwitch = (nextGender: AiGender) => {
     const resolved = resolvePersonalizationOnGenderChange({
@@ -277,7 +285,7 @@ export function SettingsView({
 
         <div className="neu-inset rounded-2xl px-4 py-3 text-xs text-slate-700 dark:text-slate-200 flex items-center gap-2">
           <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-          <span>AI Engine: Server-side Gemini Engine managed automatically (no manual API key entry required).</span>
+          <span>AI Engine: Gemini 2.5 Flash managed automatically on server.</span>
         </div>
       </section>
 
@@ -382,13 +390,29 @@ export function SettingsView({
         </div>
       </section>
 
+      {/* Home Logo Icon & Gallery Photo Customizer */}
+      <section
+        data-testid="settings-home-orb-customizer"
+        className="neu-card rounded-3xl p-5 space-y-3"
+      >
+        <div>
+          <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+            BHAPUMA Home Logo Icon &amp; Gallery Photo
+          </h2>
+          <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+            Pick a photo from your phone gallery, choose a BHAPUMA emblem, or keep the animated Siri orb on your Home screen.
+          </p>
+        </div>
+        <HomeOrbCustomizerPanel settings={settings} onUpdate={onUpdate} />
+      </section>
+
       {/* Screen Edge Lighting & Appearance */}
       <section className="neu-card rounded-3xl p-5 space-y-3">
         <h2 className="text-sm font-bold text-slate-900 dark:text-white">Screen Edge Lighting &amp; Controls</h2>
         {[
           {
             key: 'edgeLightingEnabled' as const,
-            label: `Gemini Latest 4-Edge Aurora Border Lighting (Auto-runs when ${assistantDisplayName} is active)`,
+            label: `iPhone Pro Max Siri Edge & Orb Lighting (Auto-runs when ${assistantDisplayName} is active)`,
           },
           { key: 'darkMode' as const, label: 'Dark Mode' },
           { key: 'wakeWordEnabled' as const, label: `Continuous Voice Loop ("${assistantDisplayName}...")` },
@@ -426,14 +450,14 @@ export function SettingsView({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-              Free Unlimited Background &amp; Offline Alerts (English Voice)
+              Free Unlimited Offline &amp; Background Alerts (Natural Nepali Voice)
             </h2>
             <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
-              Works free &amp; unlimited (zero 10-min trial usage), even offline or when app is closed after AI setup.
+              Free for everyone · zero 10-min trial usage · no microphone needed. Android background execution follows system battery/notification rules.
             </p>
           </div>
           <span className="neu-pill px-2.5 py-1 rounded-full text-[10px] font-extrabold text-emerald-700 dark:text-emerald-300">
-            FREE · OFFLINE READY
+            FREE · OFFLINE NEPALI
           </span>
         </div>
 
@@ -446,22 +470,32 @@ export function SettingsView({
             },
             {
               key: 'chargerVoiceAlerts' as const,
-              label: 'Charger Connect & Disconnect English Voice + Battery %',
+              label: 'Charger Connect / Disconnect Nepali Voice ("मोबाइल चार्ज हुँदैछ।")',
+              defaultVal: true,
+            },
+            {
+              key: 'batteryFullAlerts' as const,
+              label: 'Battery Full 100% Nepali Voice ("मोबाइलको चार्ज पूरा भयो।")',
               defaultVal: true,
             },
             {
               key: 'lowBatteryAlerts' as const,
-              label: 'Low Battery Voice Warning (Even When App Is Off)',
+              label: 'Low Battery Nepali Warning (Even When App Is Off)',
               defaultVal: true,
             },
             {
               key: 'hourlyTimeAlerts' as const,
-              label: 'Hourly Clock Voice Chime ("It is 1 o\'clock", "It is 2 o\'clock")',
+              label: 'Hourly Clock Nepali Chime ("एक बज्यो।", "दुई बज्यो।")',
+              defaultVal: true,
+            },
+            {
+              key: 'connectivityAlerts' as const,
+              label: 'Internet Connect / Disconnect Voice ("इन्टरनेट जडान भयो / छैन।")',
               defaultVal: true,
             },
             {
               key: 'messageArrivalAlerts' as const,
-              label: 'Incoming Message Voice Alert Across All Platforms',
+              label: 'Incoming Message Nepali Voice Alert Across All Platforms',
               defaultVal: true,
             },
           ].map((item) => {
@@ -512,7 +546,7 @@ export function SettingsView({
                 const msg = snap?.charging
                   ? formatChargerConnectedSpeech(pct)
                   : formatChargerDisconnectedSpeech(pct);
-                void speakEnglishOfflineAlert(msg);
+                void speakNepaliOfflineAlert(msg, { voiceName: settings.voiceName });
               });
             }}
             className="neu-pill px-3 py-2 rounded-xl text-[11px] font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
@@ -522,10 +556,25 @@ export function SettingsView({
 
           <button
             type="button"
+            data-testid="test-battery-full-btn"
+            onClick={() => {
+              void speakNepaliOfflineAlert(formatBatteryFullSpeech(), {
+                voiceName: settings.voiceName,
+              });
+            }}
+            className="neu-pill px-3 py-2 rounded-xl text-[11px] font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
+          >
+            Test Full Charge
+          </button>
+
+          <button
+            type="button"
             data-testid="test-hourly-chime-btn"
             onClick={() => {
               const now = new Date();
-              void speakEnglishOfflineAlert(formatHourlyTimeSpeech(now));
+              void speakNepaliOfflineAlert(formatHourlyTimeSpeech(now), {
+                voiceName: settings.voiceName,
+              });
             }}
             className="neu-pill px-3 py-2 rounded-xl text-[11px] font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
           >
@@ -536,8 +585,9 @@ export function SettingsView({
             type="button"
             data-testid="test-low-battery-btn"
             onClick={() => {
-              void speakEnglishOfflineAlert(
-                formatLowBatterySpeech(settings.lowBatteryThreshold ?? 20)
+              void speakNepaliOfflineAlert(
+                formatLowBatterySpeech(settings.lowBatteryThreshold ?? 20),
+                { voiceName: settings.voiceName }
               );
             }}
             className="neu-pill px-3 py-2 rounded-xl text-[11px] font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
@@ -547,13 +597,50 @@ export function SettingsView({
 
           <button
             type="button"
+            data-testid="test-connectivity-alert-btn"
+            onClick={() => {
+              const online = typeof navigator !== 'undefined' ? navigator.onLine : true;
+              const msg = online
+                ? formatInternetConnectedSpeech()
+                : formatInternetDisconnectedSpeech();
+              void speakNepaliOfflineAlert(msg, { voiceName: settings.voiceName });
+            }}
+            className="neu-pill px-3 py-2 rounded-xl text-[11px] font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
+          >
+            Test Internet Alert
+          </button>
+
+          <button
+            type="button"
             data-testid="test-message-alert-btn"
             onClick={() => {
-              void speakEnglishOfflineAlert(formatPlatformMessageSpeech('WhatsApp'));
+              void speakNepaliOfflineAlert(formatPlatformMessageSpeech('WhatsApp'), {
+                voiceName: settings.voiceName,
+              });
             }}
             className="neu-pill px-3 py-2 rounded-xl text-[11px] font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
           >
             Test Message Alert
+          </button>
+
+          <button
+            type="button"
+            data-testid="cache-nepali-voice-btn"
+            disabled={cachingVoices}
+            onClick={() => {
+              setCachingVoices(true);
+              void prewarmOfflineNepaliVoiceCache(settings.voiceName || 'Aoede', 18)
+                .then(() => getOfflineNepaliCacheCount(settings.voiceName || 'Aoede'))
+                .then((cnt) => setCacheCount(cnt))
+                .finally(() => setCachingVoices(false));
+            }}
+            className="neu-pill px-3 py-2 rounded-xl text-[11px] font-bold text-blue-700 dark:text-sky-300 cursor-pointer disabled:opacity-60"
+          >
+            {cachingVoices
+              ? 'Caching Nepali Clips...'
+              : cacheCount !== null
+                ? `Offline Voice Cache (${cacheCount})`
+                : 'Cache Nepali Voice Offline'}
           </button>
 
           <button
@@ -1084,7 +1171,7 @@ export function DocumentsView({
           Documents &amp; Workspace
         </h1>
         <p className="text-xs text-slate-600 dark:text-slate-300">
-          Quick Document Scratchpad &amp; Saved Creations included in Subscription Plans. Studios #16 &amp; #17 require the separate 18 Premium Features package.
+          Quick Document Scratchpad, Saved Creations &amp; Studios #16–#17 are all unlocked with any Subscription Plan or License Key.
         </p>
       </div>
 
@@ -1119,7 +1206,7 @@ export function DocumentsView({
           <div className="flex items-center justify-between gap-1">
             <span className="font-bold text-slate-900 dark:text-white">AI File Analyzer</span>
             {!hasPremiumFeaturesAccess && (
-              <span className="text-[10px] font-bold text-amber-600 dark:text-amber-300">18 Features</span>
+              <span className="text-[10px] font-bold text-amber-600 dark:text-amber-300">Included in Plan</span>
             )}
           </div>
           <p className="text-xs text-slate-600 dark:text-slate-300">Upload PDF, image, CSV, audio, or source code.</p>
@@ -1132,7 +1219,7 @@ export function DocumentsView({
           <div className="flex items-center justify-between gap-1">
             <span className="font-bold text-slate-900 dark:text-white">Workspace Vault</span>
             {!hasPremiumFeaturesAccess && (
-              <span className="text-[10px] font-bold text-amber-600 dark:text-amber-300">18 Features</span>
+              <span className="text-[10px] font-bold text-amber-600 dark:text-amber-300">Included in Plan</span>
             )}
           </div>
           <p className="text-xs text-slate-600 dark:text-slate-300">Docs, Sheets, Slides, Gmail &amp; Calendar tools.</p>
@@ -1147,7 +1234,7 @@ export function PcLinkView({ onNavigate }: { onNavigate: (v: CoreViewId) => void
   const [repoInput, setRepoInput] = useState('bharatpunmagar/roshni-ai');
   const [copiedCmd, setCopiedCmd] = useState(false);
   const githubUrls = buildGithubApkUrls(repoInput);
-  const pushSnippet = `git init && git add . && git commit -m "Release ROSHNI APK v5.2.56" && git branch -M main && git remote add origin https://github.com/${githubUrls?.slug || 'USERNAME/roshni-ai'}.git && git push -u origin main`;
+  const pushSnippet = `git init && git add . && git commit -m "Release BHAPUMA APK v5.2.56" && git branch -M main && git remote add origin https://github.com/${githubUrls?.slug || 'USERNAME/roshni-ai'}.git && git push -u origin main`;
 
   return (
     <div className="max-w-3xl mx-auto px-4 pt-3 pb-28 space-y-4">
@@ -1157,7 +1244,7 @@ export function PcLinkView({ onNavigate }: { onNavigate: (v: CoreViewId) => void
           PC &lt;-&gt; Phone &amp; GitHub APK Release
         </h1>
         <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-          Open this same ROSHNI Creation Platform URL on your desktop browser and transfer projects seamlessly using JSON Backup in Yaadein.
+          Open this same BHAPUMA Creation Platform URL on your desktop browser and transfer projects seamlessly using JSON Backup in Yaadein.
         </p>
         <div className="neu-inset rounded-2xl px-4 py-3 font-mono text-xs text-slate-800 dark:text-slate-100 break-all">
           {origin}
@@ -1172,18 +1259,28 @@ export function PcLinkView({ onNavigate }: { onNavigate: (v: CoreViewId) => void
       </div>
 
       <div className="neu-card rounded-3xl p-5 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-base font-bold text-slate-900 dark:text-white">
-            GitHub APK Release Pipeline
-          </h2>
-          <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
-            com.bhapuma.roshni · v5.2.56
-          </span>
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <img
+              src={OFFICIAL_APK_LOGO_URL}
+              alt="BHAPUMA Official APK Logo"
+              data-testid="apk-official-logo-preview"
+              className="w-11 h-11 rounded-2xl object-cover shadow-md ring-1 ring-white/25 shrink-0"
+            />
+            <div className="min-w-0">
+              <h2 className="text-base font-bold text-slate-900 dark:text-white truncate">
+                GitHub APK Release Pipeline
+              </h2>
+              <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                com.bhapuma.roshni · v5.2.56
+              </div>
+            </div>
+          </div>
         </div>
         <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
           Native Android project (<code className="font-mono">android/</code>) and GitHub Actions workflow (
           <code className="font-mono">.github/workflows/release-apk.yml</code>) are ready in this codebase. Save/push to GitHub to automatically build and publish{' '}
-          <strong className="text-slate-900 dark:text-white">ROSHNI-BHAPUMA-v5.2.56.apk</strong> under GitHub Releases.
+          <strong className="text-slate-900 dark:text-white">BHAPUMA-v5.2.56.apk</strong> under GitHub Releases.
         </p>
 
         <label className="block space-y-1 text-xs">

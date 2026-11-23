@@ -3,6 +3,7 @@ import type {
   BrandingConfig,
   EntitlementState,
   LicenseRecord,
+  PaymentSettingsConfig,
   PaymentVerificationRequest,
   PremiumFeaturesConfig,
   PurchaseType,
@@ -173,6 +174,13 @@ export async function adminUpdateKeyApi(
     resetDevices?: boolean;
     assignedToName?: string;
     assignedToPhone?: string;
+    reassign?: {
+      assignedToName?: string;
+      assignedToPhone?: string;
+      ownerUid?: string;
+      ownerEmail?: string;
+      resetDeviceBinding?: boolean;
+    };
   }
 ): Promise<{ license: LicenseRecord }> {
   const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
@@ -294,5 +302,20 @@ export async function adminSaveBrandingApi(branding: Partial<BrandingConfig>): P
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data?.error || 'Failed to update branding.');
+  return data;
+}
+
+export async function adminSavePaymentSettingsApi(
+  payload: Partial<PaymentSettingsConfig> & { resetToDefault?: boolean }
+): Promise<{ paymentSettings: PaymentSettingsConfig }> {
+  const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
+  const res = await fetch('/api/admin/payment-settings', {
+    method: 'PUT',
+    headers,
+    credentials: 'include',
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data?.error || 'Failed to update payment QR settings.');
   return data;
 }

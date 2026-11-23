@@ -1,9 +1,19 @@
 import 'dotenv/config';
 import express from 'express';
+import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, Modality, ThinkingLevel } from '@google/genai';
-import { detectVoiceStudioIntent, enforceHonorificNepali, pcm24kToWavBytes } from './src/utils/studioLogic';
+import {
+  adaptGenerateConfigForModel,
+  detectVoiceStudioIntent,
+  enforceHonorificNepali,
+  ensureWavAudioDataUrl,
+  getTextModelCandidates,
+  mapPrebuiltTtsVoiceName,
+  pcm24kToWavBytes,
+  PRIMARY_GEMINI_TEXT_MODEL,
+} from './src/utils/studioLogic';
 import {
   consumeAiUsageOrReject,
   registerLicenseRoutes,
@@ -56,7 +66,7 @@ function formatGeminiError(err: unknown, fallback = 'AI request failed'): string
   return raw;
 }
 
-let hydrogenCooldownUntil = 0;
+let primaryFlashCooldownUntil = 0;
 
 async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -73,24 +83,22 @@ async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): P
 async function generateWithFallback(
   ai: GoogleGenAI,
   params: Omit<Parameters<GoogleGenAI['models']['generateContent']>[0], 'model'>,
-  fallbackTimeoutMs = 20000,
-  preferFastLite = false
+  fallbackTimeoutMs = 20000
 ) {
-  const models: Array<{ id: 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite'; ms: number }> =
-    preferFastLite || Date.now() < hydrogenCooldownUntil
-      ? [{ id: 'gemini-3.1-flash-lite', ms: fallbackTimeoutMs }]
-      : [
-          { id: 'gemini-4-hydrogen', ms: 4000 },
-          { id: 'gemini-3.1-flash-lite', ms: fallbackTimeoutMs },
-        ];
+  const models = getTextModelCandidates(Date.now() < primaryFlashCooldownUntil, fallbackTimeoutMs);
 
   let lastErr: unknown;
   for (const { id: model, ms } of models) {
     try {
+      const adaptedConfig = adaptGenerateConfigForModel(
+        model,
+        params.config as Record<string, unknown> | undefined
+      );
       return await withTimeout(
         ai.models.generateContent({
-          model,
           ...params,
+          model,
+          ...(adaptedConfig ? { config: adaptedConfig as typeof params.config } : {}),
         }),
         ms,
         model
@@ -98,9 +106,9 @@ async function generateWithFallback(
     } catch (err) {
       lastErr = err;
       const msg = err instanceof Error ? err.message : '';
-      if (/429|503|500|RESOURCE_EXHAUSTED|UNAVAILABLE|quota|high demand|overloaded|timeout/i.test(msg)) {
-        if (model === 'gemini-4-hydrogen') {
-          hydrogenCooldownUntil = Date.now() + 10 * 60 * 1000;
+      if (/404|NOT_FOUND|429|503|500|RESOURCE_EXHAUSTED|UNAVAILABLE|quota|high demand|overloaded|timeout/i.test(msg)) {
+        if (model === PRIMARY_GEMINI_TEXT_MODEL) {
+          primaryFlashCooldownUntil = Date.now() + 10 * 60 * 1000;
         }
         continue;
       }
@@ -134,6 +142,7 @@ app.get('/api/health', (_req, res) => {
     app: 'ROSHNI',
     brand: 'BHAPUMA',
     creator: 'BHARAT PUN MAGAR',
+    model: PRIMARY_GEMINI_TEXT_MODEL,
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
   });
 });
@@ -173,9 +182,7 @@ You have Full Mobile Control capabilities inside BHAPUMA (torch/flashlight, vibr
 }
 
 function mapLiveFemaleVoiceName(requested?: string): 'Kore' | 'Zephyr' | 'Puck' | 'Charon' | 'Fenrir' {
-  if (requested === 'Zephyr') return 'Zephyr';
-  if (requested === 'Puck' || requested === 'Charon' || requested === 'Fenrir') return requested;
-  return 'Kore';
+  return mapPrebuiltTtsVoiceName(requested);
 }
 
 async function generateLiveVoiceWav(
@@ -340,8 +347,7 @@ app.post('/api/ai/chat', async (req, res) => {
           thinkingConfig: { thinkingLevel: voiceMode ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW },
         },
       },
-      18000,
-      Boolean(voiceMode)
+      18000
     );
 
     res.json({
@@ -446,8 +452,7 @@ app.post('/api/ai/voice-turn', async (req, res) => {
           thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
         },
       },
-      12000,
-      true
+      12000
     );
 
     const replyText = enforceHonorificNepali(chatRes.text ?? `Hajur ${userName}, bhannuhos.`);
@@ -458,7 +463,7 @@ app.post('/api/ai/voice-turn', async (req, res) => {
       text: replyText,
       audioDataUrl: audioDataUrl || undefined,
       fallback: !audioDataUrl,
-      engine: 'gemini-3.1-flash-lite',
+      engine: PRIMARY_GEMINI_TEXT_MODEL,
       entitlement: gate.entitlement,
     });
   } catch (err) {
@@ -582,8 +587,7 @@ app.post('/api/ai/voice-audio-turn', async (req, res) => {
           thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
         },
       },
-      12000,
-      true
+      12000
     );
 
     const replyText = enforceHonorificNepali(chatRes.text ?? `Hajur ${userName}, bhannuhos.`);
@@ -595,7 +599,7 @@ app.post('/api/ai/voice-audio-turn', async (req, res) => {
       text: replyText,
       audioDataUrl: audioDataUrl || undefined,
       fallback: !audioDataUrl,
-      engine: 'gemini-3.1-flash-lite',
+      engine: PRIMARY_GEMINI_TEXT_MODEL,
       entitlement: gate.entitlement,
     });
   } catch (err) {
@@ -990,7 +994,22 @@ async function generateSingleSpeakerTts(
   spokenText: string,
   voiceName: string,
   style: string
-): Promise<string | undefined> {
+): Promise<{ data: string; mimeType?: string } | undefined> {
+  const validVoice = mapPrebuiltTtsVoiceName(voiceName);
+  const extractAudio = (
+    res: Awaited<ReturnType<GoogleGenAI['models']['generateContent']>>
+  ): { data: string; mimeType?: string } | undefined => {
+    for (const part of res.candidates?.[0]?.content?.parts ?? []) {
+      if (part.inlineData?.data) {
+        return {
+          data: part.inlineData.data,
+          mimeType: part.inlineData.mimeType,
+        };
+      }
+    }
+    return undefined;
+  };
+
   try {
     const response = await ai.models.generateContent({
       model,
@@ -1010,12 +1029,12 @@ async function generateSingleSpeakerTts(
         responseModalities: ['AUDIO'],
         speechConfig: {
           voiceConfig: {
-            prebuiltVoiceConfig: { voiceName },
+            prebuiltVoiceConfig: { voiceName: validVoice },
           },
         },
       },
     });
-    return response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+    return extractAudio(response);
   } catch (err) {
     const msg = err instanceof Error ? err.message : '';
     if (/429|RESOURCE_EXHAUSTED|quota/i.test(msg)) {
@@ -1034,12 +1053,12 @@ async function generateSingleSpeakerTts(
         responseModalities: ['AUDIO'],
         speechConfig: {
           voiceConfig: {
-            prebuiltVoiceConfig: { voiceName },
+            prebuiltVoiceConfig: { voiceName: validVoice },
           },
         },
       },
     });
-    return fallbackRes.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+    return extractAudio(fallbackRes);
   }
 }
 
@@ -1052,24 +1071,25 @@ async function synthesizeBestFemaleWav(
   styleHint?: string
 ): Promise<string | null> {
   const isMaleVoice = selectedVoice === 'Puck' || selectedVoice === 'Fenrir' || selectedVoice === 'Charon';
+  const normalizedVoice = mapPrebuiltTtsVoiceName(selectedVoice);
   const consistentStyle =
     styleHint ||
     (isMaleVoice
       ? 'Steady, warm, natural adult male voice with consistent human timbre, soft breath, and clear conversational clarity.'
       : 'Steady, warm, natural young woman voice (ROSHNI) with consistent human timbre, soft breath, and gentle conversational clarity.');
-  const cacheKey = `${selectedVoice}:${spokenText}`;
+  const cacheKey = `${normalizedVoice}:${spokenText}`;
   const cached = ttsServerCache.get(cacheKey);
   if (cached) return cached;
 
-  let base64Audio: string | undefined;
+  let inlineAudio: { data: string; mimeType?: string } | undefined;
 
   if (Date.now() >= ttsLiteCooldownUntil) {
     try {
-      base64Audio = await generateSingleSpeakerTts(
+      inlineAudio = await generateSingleSpeakerTts(
         ai,
         'gemini-3.8-flash-lite-tts',
         spokenText,
-        selectedVoice,
+        normalizedVoice,
         consistentStyle
       );
     } catch (err) {
@@ -1080,13 +1100,13 @@ async function synthesizeBestFemaleWav(
     }
   }
 
-  if (!base64Audio && Date.now() >= ttsFlashCooldownUntil) {
+  if (!inlineAudio && Date.now() >= ttsFlashCooldownUntil) {
     try {
-      base64Audio = await generateSingleSpeakerTts(
+      inlineAudio = await generateSingleSpeakerTts(
         ai,
         'gemini-3.8-flash-tts',
         spokenText,
-        selectedVoice,
+        normalizedVoice,
         consistentStyle
       );
     } catch (err) {
@@ -1097,8 +1117,8 @@ async function synthesizeBestFemaleWav(
     }
   }
 
-  if (base64Audio) {
-    const audioDataUrl = `data:audio/wav;base64,${base64Audio}`;
+  if (inlineAudio?.data) {
+    const audioDataUrl = ensureWavAudioDataUrl(inlineAudio.data, inlineAudio.mimeType);
     cacheTtsAudio(cacheKey, audioDataUrl);
     return audioDataUrl;
   }
@@ -1107,7 +1127,7 @@ async function synthesizeBestFemaleWav(
   const liveWav = await generateLiveVoiceWav(ai, {
     prompt: `Speak this exact line naturally in a warm realistic ${isMaleVoice ? 'male' : 'female'} voice without adding extra words: "${spokenText}"`,
     systemInstruction: `You are a voice narrator. Read only the exact text inside quotes warmly and naturally in a realistic ${isMaleVoice ? 'adult male' : 'young woman'} voice.`,
-    voiceName: selectedVoice,
+    voiceName: normalizedVoice,
     timeoutMs: 5500,
   });
 
@@ -1173,11 +1193,15 @@ app.post('/api/ai/tts', async (req, res) => {
               speakerVoiceConfigs: [
                 {
                   speaker: dualSpeaker.speakerA,
-                  voiceConfig: { prebuiltVoiceConfig: { voiceName: dualSpeaker.voiceA ?? 'Aoede' } },
+                  voiceConfig: {
+                    prebuiltVoiceConfig: { voiceName: mapPrebuiltTtsVoiceName(dualSpeaker.voiceA ?? 'Aoede') },
+                  },
                 },
                 {
                   speaker: dualSpeaker.speakerB,
-                  voiceConfig: { prebuiltVoiceConfig: { voiceName: dualSpeaker.voiceB ?? 'Puck' } },
+                  voiceConfig: {
+                    prebuiltVoiceConfig: { voiceName: mapPrebuiltTtsVoiceName(dualSpeaker.voiceB ?? 'Puck') },
+                  },
                 },
               ],
             },
@@ -1185,12 +1209,12 @@ app.post('/api/ai/tts', async (req, res) => {
         },
       });
 
-      const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-      if (!base64Audio) {
+      const inline = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+      if (!inline?.data) {
         res.status(502).json({ error: 'TTS model returned no audio data' });
         return;
       }
-      res.json({ audioDataUrl: `data:audio/wav;base64,${base64Audio}` });
+      res.json({ audioDataUrl: ensureWavAudioDataUrl(inline.data, inline.mimeType) });
       return;
     }
 
@@ -1247,10 +1271,15 @@ app.post('/api/ai/transcribe', async (req, res) => {
 
 async function startServer() {
   const port = Number(process.env.PORT ?? 3000);
+  const httpServer = http.createServer(app);
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        allowedHosts: true,
+        ws: { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -1262,7 +1291,7 @@ async function startServer() {
     });
   }
 
-  app.listen(port, '0.0.0.0', () => {
+  httpServer.listen(port, '0.0.0.0', () => {
     console.log(`ROSHNI (BHAPUMA) server listening on http://0.0.0.0:${port}`);
   });
 }

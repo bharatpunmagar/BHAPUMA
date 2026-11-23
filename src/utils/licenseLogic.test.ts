@@ -1,25 +1,39 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ADMIN_DELEGATION_ENABLED,
+  buildWhatsAppPaymentUrl,
+  canShowSuperAdminPanel,
   computeAdminRevenue,
   computeRemainingDays,
   computeSubscriptionTransition,
+  DEFAULT_APP_LOGO_URL,
+  DEFAULT_BRANDING,
+  DEFAULT_PAYMENT_SETTINGS,
   DEFAULT_PREMIUM_PACKAGE,
   DEFAULT_SUBSCRIPTION_PLANS,
+  evaluateLicenseForDevice,
+  hasAllFeaturesAccess,
   hasDuplicateTransaction,
   hasLicenseKeyFullUnlock,
   hasPendingPaymentForSubject,
+  isAdminDelegationAllowed,
   isPremiumPackagePurchasable,
+  isSingleSuperAdmin,
   isSubscriptionExpired,
   isSubscriptionOnlyView,
   migrateCatalogToV2,
+  OFFICIAL_PAYMENT_QR_URL,
+  ONE_KEY_ONE_DEVICE_LIMIT,
   SUBSCRIPTION_CATALOG_VERSION,
+  SUPER_ADMIN_EMAIL,
+  validatePaymentSettingsUpdate,
   validatePlanPriceUpdate,
   validatePremiumPackageConfig,
   verifyPaymentOrderPrice,
   verifyPremiumPackageOrderPrice,
 } from './licenseLogic';
-import type { PaymentVerificationRequest, SubscriptionPlan } from '../types/license';
+import type { LicenseRecord, PaymentVerificationRequest, SubscriptionPlan } from '../types/license';
 
 test('DEFAULT_SUBSCRIPTION_PLANS defines exactly 6 plans with official NPR defaults and durations', () => {
   assert.equal(DEFAULT_SUBSCRIPTION_PLANS.length, 6);
@@ -295,5 +309,247 @@ test('hasLicenseKeyFullUnlock grants full access to License Keys while keeping r
     false
   );
 });
+
+test('hasAllFeaturesAccess unlocks 18 Creation Studios automatically on ANY active Subscription Plan or License Key', () => {
+  const futureIso = new Date(Date.now() + 30 * 86400 * 1000).toISOString();
+  const pastIso = new Date(Date.now() - 86400 * 1000).toISOString();
+
+  // Buying a regular Subscription Plan unlocks everything (including all 18 Creation Studios)
+  assert.equal(
+    hasAllFeaturesAccess({
+      license: null,
+      subscription: { status: 'active', isLifetime: false, expiresAtIso: futureIso },
+    }),
+    true
+  );
+
+  // Activating a License Key also unlocks everything
+  assert.equal(
+    hasAllFeaturesAccess({
+      license: { status: 'active', isLifetime: true, expiresAtIso: '' },
+      subscription: null,
+    }),
+    true
+  );
+
+  // Free users without subscription or license key remain locked
+  assert.equal(
+    hasAllFeaturesAccess({
+      license: null,
+      subscription: { status: 'expired', isLifetime: false, expiresAtIso: pastIso },
+    }),
+    false
+  );
+});
+
+test('DEFAULT_BRANDING uses uploaded BHAPUMA logo and WhatsApp proof URL includes support number', () => {
+  assert.equal(
+    DEFAULT_BRANDING.logoUrl,
+    '/assets/aistudio/file_0000000021e082118a132b68ad36aef7_8dcab798.png'
+  );
+  assert.equal(DEFAULT_BRANDING.logoUrl, DEFAULT_APP_LOGO_URL);
+  assert.equal(DEFAULT_BRANDING.profileName, 'BHAPUMA');
+
+  const url = buildWhatsAppPaymentUrl({
+    customerName: 'Bharat',
+    phoneNumber: '9800000000',
+    planName: '1 Month',
+    amountNpr: 111,
+    paymentMethod: 'eSewa',
+    transactionId: 'TXN-999',
+  });
+  assert.ok(url.startsWith('https://wa.me/9779704227689?text='));
+  assert.ok(decodeURIComponent(url).includes('WhatsApp'));
+});
+
+test('isSingleSuperAdmin restricts access strictly to verified sole owner and keeps delegation disabled', () => {
+  assert.equal(SUPER_ADMIN_EMAIL, 'brt.pun.mgr@gmail.com');
+  assert.equal(ADMIN_DELEGATION_ENABLED, false);
+  assert.equal(isAdminDelegationAllowed(), false);
+
+  assert.equal(
+    isSingleSuperAdmin({ email: 'brt.pun.mgr@gmail.com', emailVerified: true }),
+    true
+  );
+  assert.equal(
+    isSingleSuperAdmin({ email: '  BRT.PUN.MGR@GMAIL.COM ', emailVerified: true }),
+    true
+  );
+
+  // Must reject unverified, null, empty, or any second admin email
+  assert.equal(
+    isSingleSuperAdmin({ email: 'brt.pun.mgr@gmail.com', emailVerified: false }),
+    false
+  );
+  assert.equal(
+    isSingleSuperAdmin({ email: 'second.admin@gmail.com', emailVerified: true }),
+    false
+  );
+  assert.equal(isSingleSuperAdmin({ email: '', emailVerified: true }), false);
+  assert.equal(isSingleSuperAdmin(null), false);
+  assert.equal(isSingleSuperAdmin(undefined), false);
+});
+
+test('canShowSuperAdminPanel hides Super Admin panel from all anonymous, unverified, and non-owner users', () => {
+  const adminEntitlement = { isAdmin: true, role: 'super_admin' as const };
+  const userEntitlement = { isAdmin: false, role: 'user' as const };
+
+  // Sole verified owner + server-verified super_admin entitlement -> visible
+  assert.equal(
+    canShowSuperAdminPanel({
+      user: { email: 'brt.pun.mgr@gmail.com', emailVerified: true },
+      entitlement: adminEntitlement,
+    }),
+    true
+  );
+
+  // Anonymous / signed out -> hidden even if entitlement claim were spoofed
+  assert.equal(canShowSuperAdminPanel({ user: null, entitlement: adminEntitlement }), false);
+  assert.equal(canShowSuperAdminPanel({ user: undefined, entitlement: userEntitlement }), false);
+
+  // Any other Google account -> hidden
+  assert.equal(
+    canShowSuperAdminPanel({
+      user: { email: 'other.user@gmail.com', emailVerified: true },
+      entitlement: adminEntitlement,
+    }),
+    false
+  );
+  assert.equal(
+    canShowSuperAdminPanel({
+      user: { email: 'other.user@gmail.com', emailVerified: true },
+      entitlement: userEntitlement,
+    }),
+    false
+  );
+
+  // Unverified owner email or non-admin entitlement -> hidden
+  assert.equal(
+    canShowSuperAdminPanel({
+      user: { email: 'brt.pun.mgr@gmail.com', emailVerified: false },
+      entitlement: adminEntitlement,
+    }),
+    false
+  );
+  assert.equal(
+    canShowSuperAdminPanel({
+      user: { email: 'brt.pun.mgr@gmail.com', emailVerified: true },
+      entitlement: userEntitlement,
+    }),
+    false
+  );
+  assert.equal(
+    canShowSuperAdminPanel({
+      user: { email: 'brt.pun.mgr@gmail.com', emailVerified: true },
+      entitlement: null,
+    }),
+    false
+  );
+});
+
+test('DEFAULT_PAYMENT_SETTINGS preserves exact uploaded QR image & validatePaymentSettingsUpdate protects integrity', () => {
+  assert.equal(OFFICIAL_PAYMENT_QR_URL, '/assets/aistudio/20261104_003252_c78fd2ab.jpg');
+  assert.equal(DEFAULT_PAYMENT_SETTINGS.qrImageUrl, OFFICIAL_PAYMENT_QR_URL);
+  assert.equal(DEFAULT_PAYMENT_SETTINGS.whatsappNumber, '9779704227689');
+
+  const valid = validatePaymentSettingsUpdate(
+    {
+      paymentTitle: 'Updated BHAPUMA QR',
+      paymentRecipient: 'BHARAT PUN MAGAR',
+      whatsappNumber: '+977 9704227689',
+    },
+    DEFAULT_PAYMENT_SETTINGS
+  );
+  assert.equal(valid.ok, true);
+  if (valid.ok) {
+    assert.equal(valid.settings.whatsappNumber, '9779704227689');
+    assert.equal(valid.settings.qrImageUrl, OFFICIAL_PAYMENT_QR_URL);
+  }
+
+  const invalidProto = validatePaymentSettingsUpdate(
+    { qrImageUrl: 'javascript:alert(1)' },
+    DEFAULT_PAYMENT_SETTINGS
+  );
+  assert.equal(invalidProto.ok, false);
+});
+
+test('One Key = One Device permanently binds first account + device and blocks sharing across devices or accounts', () => {
+  assert.equal(ONE_KEY_ONE_DEVICE_LIMIT, 1);
+
+  const unusedLicense: LicenseRecord = {
+    key: 'ROSHNI-TEST-1111-2222',
+    planId: 'plan-1m',
+    planName: '1 Month',
+    priceNpr: 111,
+    durationDays: 30,
+    isLifetime: false,
+    status: 'unused',
+    assignedToName: 'Alice',
+    assignedToPhone: '9800000001',
+    ownerUid: '',
+    ownerEmail: '',
+    maxDevices: 1,
+    boundDevices: [],
+    activatedAtIso: '',
+    expiresAtIso: '',
+    createdByUid: 'admin_1',
+    createdAt: '2026-11-18T00:00:00Z',
+    updatedAt: '2026-11-18T00:00:00Z',
+  };
+
+  // First activation on Device 1 by Account 1 succeeds
+  assert.equal(
+    evaluateLicenseForDevice(unusedLicense, 'dev_device_one', Date.now(), 'uid_alice').valid,
+    true
+  );
+
+  // Permanently bound to Account 1 + Device 1 (even if legacy maxDevices was > 1)
+  const boundLicense: LicenseRecord = {
+    ...unusedLicense,
+    status: 'active',
+    ownerUid: 'uid_alice',
+    ownerEmail: 'alice@example.com',
+    maxDevices: 99,
+    boundDevices: [
+      {
+        deviceHash: 'dev_device_one',
+        deviceLabel: 'Alice Phone',
+        boundAt: '2026-11-18T01:00:00Z',
+        lastSeenAt: '2026-11-18T01:00:00Z',
+      },
+    ],
+  };
+
+  // Same account + same device continues to work
+  assert.equal(
+    evaluateLicenseForDevice(boundLicense, 'dev_device_one', Date.now(), 'uid_alice').valid,
+    true
+  );
+
+  // Same account on Device 2 is REJECTED (One Key = One Device)
+  const secondDevice = evaluateLicenseForDevice(boundLicense, 'dev_device_two', Date.now(), 'uid_alice');
+  assert.equal(secondDevice.valid, false);
+  assert.equal(secondDevice.reason, 'device_limit_reached');
+
+  // Different friend account on Device 1 OR Device 2 is REJECTED (One Key = One Account)
+  const friendOnSameDevice = evaluateLicenseForDevice(boundLicense, 'dev_device_one', Date.now(), 'uid_bob');
+  assert.equal(friendOnSameDevice.valid, false);
+  assert.equal(friendOnSameDevice.reason, 'account_mismatch');
+
+  const friendOnSecondDevice = evaluateLicenseForDevice(boundLicense, 'dev_device_two', Date.now(), 'uid_bob');
+  assert.equal(friendOnSecondDevice.valid, false);
+  assert.equal(friendOnSecondDevice.reason, 'account_mismatch');
+
+  // Revoked or expired key is rejected even on original account + device
+  assert.equal(
+    evaluateLicenseForDevice({ ...boundLicense, status: 'revoked' }, 'dev_device_one', Date.now(), 'uid_alice').reason,
+    'revoked'
+  );
+  assert.equal(
+    evaluateLicenseForDevice({ ...boundLicense, status: 'expired' }, 'dev_device_one', Date.now(), 'uid_alice').reason,
+    'expired'
+  );
+});
+
 
 

@@ -11,14 +11,14 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
+        includeAssets: ['apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
-          name: 'BHAPUMA AI Assistant',
+          name: 'BHAPUMA',
           short_name: 'BHAPUMA',
           description: 'Offline-ready Personal AI Assistant by BHARAT PUN MAGAR (BHAPUMA) with Voice, Chat, Scanner, and 18 Creation Studios.',
           theme_color: '#2563eb',
-          background_color: '#0b1020',
+          background_color: '#030612',
           display: 'standalone',
           start_url: '/',
           scope: '/',

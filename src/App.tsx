@@ -9,7 +9,11 @@ import {
   STUDIOS_CATALOG,
 } from './data/presets';
 import type { EntitlementState } from './types/license';
-import { formatNprPrice, isSubscriptionOnlyView } from './utils/licenseLogic';
+import {
+  canShowSuperAdminPanel,
+  formatNprPrice,
+  isSubscriptionOnlyView,
+} from './utils/licenseLogic';
 import type {
   AssistantRunState,
   ChatMessage,
@@ -48,13 +52,14 @@ import {
   primeMediaAudio,
   stopMediaAudio,
 } from './utils/audioPlayer';
-import { subscribeToAuth } from './utils/firebaseClient';
+import { signInWithGoogle, signOutGoogle, subscribeToAuth } from './utils/firebaseClient';
 import {
   buildAuthHeaders,
   fetchEntitlement,
   recordTrialHeartbeat,
 } from './utils/licenseApi';
 import {
+  prewarmOfflineNepaliVoiceCache,
   readCurrentBatterySnapshot,
   startDeviceCompanionMonitor,
   syncCompanionConfigToNative,
@@ -155,6 +160,7 @@ export default function App() {
     nonce: number;
   }>({ nonce: 0 });
   const [runState, setRunState] = useState<AssistantRunState>('idle');
+  const [voiceSessionActive, setVoiceSessionActive] = useState(false);
   const [voiceLog, setVoiceLog] = useState<Array<{ id: string; speaker: 'user' | 'roshni'; text: string }>>([]);
   const [screenTorch, setScreenTorch] = useState(false);
   const [timerLeft, setTimerLeft] = useState<number | null>(null);
@@ -199,6 +205,17 @@ export default function App() {
     void refreshEntitlement();
     return unsub;
   }, [refreshEntitlement]);
+
+  const canAccessSuperAdmin = canShowSuperAdminPanel({
+    user: firebaseUser,
+    entitlement,
+  });
+
+  useEffect(() => {
+    if (activeView === 'admin' && !canAccessSuperAdmin) {
+      setActiveView('home');
+    }
+  }, [activeView, canAccessSuperAdmin]);
 
   // Apply Live Custom Branding theme colors & document title dynamically without APK rebuild
   useEffect(() => {
@@ -255,20 +272,32 @@ export default function App() {
     syncCompanionConfigToNative({
       aiSetupCompleted: Boolean(settings.aiSetupCompleted),
       chargerVoiceAlerts: settings.chargerVoiceAlerts ?? true,
+      batteryFullAlerts: settings.batteryFullAlerts ?? true,
       lowBatteryAlerts: settings.lowBatteryAlerts ?? true,
       lowBatteryThreshold: settings.lowBatteryThreshold ?? 20,
       hourlyTimeAlerts: settings.hourlyTimeAlerts ?? true,
       messageArrivalAlerts: settings.messageArrivalAlerts ?? true,
+      connectivityAlerts: settings.connectivityAlerts ?? true,
       backgroundCompanionEnabled: settings.backgroundCompanionEnabled ?? true,
+      voiceName: settings.voiceName || 'Aoede',
     });
+    if (settings.aiSetupCompleted && (settings.backgroundCompanionEnabled ?? true)) {
+      const timer = window.setTimeout(() => {
+        void prewarmOfflineNepaliVoiceCache(settings.voiceName || 'Aoede', 6);
+      }, 2200);
+      return () => window.clearTimeout(timer);
+    }
   }, [
     settings.aiSetupCompleted,
     settings.chargerVoiceAlerts,
+    settings.batteryFullAlerts,
     settings.lowBatteryAlerts,
     settings.lowBatteryThreshold,
     settings.hourlyTimeAlerts,
     settings.messageArrivalAlerts,
+    settings.connectivityAlerts,
     settings.backgroundCompanionEnabled,
+    settings.voiceName,
   ]);
 
   useEffect(() => {
@@ -276,11 +305,14 @@ export default function App() {
       getSettings: () => ({
         aiSetupCompleted: Boolean(settingsRef.current.aiSetupCompleted),
         chargerVoiceAlerts: settingsRef.current.chargerVoiceAlerts ?? true,
+        batteryFullAlerts: settingsRef.current.batteryFullAlerts ?? true,
         lowBatteryAlerts: settingsRef.current.lowBatteryAlerts ?? true,
         lowBatteryThreshold: settingsRef.current.lowBatteryThreshold ?? 20,
         hourlyTimeAlerts: settingsRef.current.hourlyTimeAlerts ?? true,
         messageArrivalAlerts: settingsRef.current.messageArrivalAlerts ?? true,
+        connectivityAlerts: settingsRef.current.connectivityAlerts ?? true,
         backgroundCompanionEnabled: settingsRef.current.backgroundCompanionEnabled ?? true,
+        voiceName: settingsRef.current.voiceName || 'Aoede',
       }),
       onAlert: (evt) => {
         pushNotice(evt.message);
@@ -383,14 +415,20 @@ export default function App() {
 
   speakResponseRef.current = speakResponse;
 
-  const openView = useCallback((view: CoreViewId, prompt?: string, payload?: unknown) => {
-    setActiveView(view);
-    if (prompt !== undefined || payload !== undefined) {
-      setStudioLaunch({ prompt, payload, nonce: Date.now() });
-    } else {
-      setStudioLaunch({ nonce: Date.now() });
-    }
-  }, []);
+  const openView = useCallback(
+    (view: CoreViewId, prompt?: string, payload?: unknown) => {
+      if (view === 'admin' && !canAccessSuperAdmin) {
+        return;
+      }
+      setActiveView(view);
+      if (prompt !== undefined || payload !== undefined) {
+        setStudioLaunch({ prompt, payload, nonce: Date.now() });
+      } else {
+        setStudioLaunch({ nonce: Date.now() });
+      }
+    },
+    [canAccessSuperAdmin]
+  );
 
   const handleThinkingChange = useCallback((busy: boolean) => {
     if (busy) {
@@ -460,6 +498,7 @@ export default function App() {
         }
         if (res.status === 402 || data?.code === 'TRIAL_EXPIRED') {
           activeFlagRef.current = false;
+          setVoiceSessionActive(false);
           setRunState('idle');
           pushNotice(data?.error || 'Daily 10-min free trial exhausted. Please activate a License Key.');
         }
@@ -538,6 +577,7 @@ export default function App() {
     async (promptText: string) => {
       if (entitlement && !entitlement.canUseAi) {
         activeFlagRef.current = false;
+        setVoiceSessionActive(false);
         setRunState('idle');
         openView('license');
         return;
@@ -573,6 +613,7 @@ export default function App() {
         }
         if (res.status === 402 || data?.code === 'TRIAL_EXPIRED') {
           activeFlagRef.current = false;
+          setVoiceSessionActive(false);
           setRunState('idle');
           pushNotice(data?.error || 'Daily 10-minute free trial finished. Please activate a License Key.');
           openView('license');
@@ -595,6 +636,7 @@ export default function App() {
           const meter = consumeLocalOfflineTrialSeconds({ deltaSeconds: 8 });
           if (!meter.allowed) {
             activeFlagRef.current = false;
+            setVoiceSessionActive(false);
             setRunState('idle');
             const exhaustedMsg =
               'Daily 10-minute free trial finished. Please activate a License Key to unlock all features.';
@@ -631,6 +673,7 @@ export default function App() {
       if (!activeFlagRef.current || pausedForSpeechRef.current) return;
       if (entitlement && !entitlement.canUseAi) {
         activeFlagRef.current = false;
+        setVoiceSessionActive(false);
         setRunState('idle');
         openView('license');
         return;
@@ -665,6 +708,7 @@ export default function App() {
         }
         if (res.status === 402 || data?.code === 'TRIAL_EXPIRED') {
           activeFlagRef.current = false;
+          setVoiceSessionActive(false);
           pausedForSpeechRef.current = false;
           setRunState('idle');
           pushNotice(data?.error || 'Daily 10-minute free trial finished.');
@@ -855,8 +899,8 @@ export default function App() {
 
       if (intent.kind === 'studio' && intent.studioId) {
         const meta = STUDIOS_CATALOG.find((s) => s.id === intent.studioId);
-        if (!entitlement?.hasPremiumFeaturesAccess) {
-          const lockedAck = `Hajur ${settings.userName || 'Boss'}, ${meta?.title ?? intent.studioId} locked chha. 18 Premium Features separate package purchase garera unlock garnuhos.`;
+        if (!entitlement?.hasPremiumFeaturesAccess && !entitlement?.hasActiveSubscription) {
+          const lockedAck = `Hajur ${settings.userName || 'Boss'}, ${meta?.title ?? intent.studioId} locked chha. Kunaipani Subscription Plan kinnuhos wa License Key active garnuhos.`;
           await ackReply(lockedAck);
           openView(intent.studioId, intent.taskPrompt);
           return;
@@ -906,10 +950,10 @@ export default function App() {
     void executeCommand(cmd, source);
   };
 
-  // Silent Continuous Mic Capture + Web Audio VAD (zero Android SpeechRecognition ding-bloop beeps!)
-  const isAssistantOn = runState !== 'idle';
+  // Silent Continuous Mic Capture + Web Audio VAD (only when Voice Assistant mic session is explicitly active)
+  const isAssistantOn = voiceSessionActive;
   useEffect(() => {
-    if (!isAssistantOn) {
+    if (!isAssistantOn || !activeFlagRef.current) {
       activeFlagRef.current = false;
       pausedForSpeechRef.current = false;
       if (silenceCommitTimerRef.current) {
@@ -924,7 +968,6 @@ export default function App() {
       return;
     }
 
-    activeFlagRef.current = true;
     let cancelled = false;
 
     const startSpeechRecognitionFallback = () => {
@@ -1197,6 +1240,7 @@ export default function App() {
           setEntitlement(next);
           if (!next.canUseAi) {
             activeFlagRef.current = false;
+            setVoiceSessionActive(false);
             pausedForSpeechRef.current = false;
             stopMediaAudio();
             micCleanupRef.current?.();
@@ -1223,6 +1267,7 @@ export default function App() {
       const cueText = getActivationCuePhrase('on', settings.activationSound);
       primeMediaAudio();
       activeFlagRef.current = true;
+      setVoiceSessionActive(true);
       pausedForSpeechRef.current = Boolean(cueText);
       setRunState('active');
       pushNotice('ROSHNI active.');
@@ -1239,6 +1284,7 @@ export default function App() {
     } else {
       const cueText = getActivationCuePhrase('off', settings.activationSound);
       activeFlagRef.current = false;
+      setVoiceSessionActive(false);
       pausedForSpeechRef.current = false;
       stopMediaAudio();
       micCleanupRef.current?.();
@@ -1332,6 +1378,10 @@ export default function App() {
         branding={entitlement?.branding}
         assistantNameOverride={settings.assistantName}
         entitlement={entitlement}
+        showSuperAdminMenu={canAccessSuperAdmin}
+        userEmail={firebaseUser?.email ?? null}
+        onSignInGoogle={() => void signInWithGoogle().catch(() => {})}
+        onSignOutGoogle={() => void signOutGoogle().catch(() => {})}
         onNavigate={(v) => openView(v)}
         onToggleAssistant={toggleAssistant}
       />
@@ -1351,8 +1401,9 @@ export default function App() {
 
         {activeView === 'studio-hub' && (
           <StudioHub
-            hasPremiumFeaturesAccess={Boolean(entitlement?.hasPremiumFeaturesAccess)}
-            premiumPriceNpr={entitlement?.premiumPackage?.priceNpr ?? null}
+            hasPremiumFeaturesAccess={Boolean(
+              entitlement?.hasPremiumFeaturesAccess || entitlement?.hasActiveSubscription
+            )}
             onOpenStudio={(id) => openView(id)}
             onRunVoiceCommand={(cmd) => void executeCommand(cmd, 'voice')}
             onUnlockPremium={() => openView('license')}
@@ -1384,7 +1435,7 @@ export default function App() {
           />
         )}
 
-        {activeView === 'admin' && entitlement && (
+        {activeView === 'admin' && canAccessSuperAdmin && entitlement && (
           <AdminDashboardView
             firebaseUser={firebaseUser}
             entitlement={entitlement}
@@ -1480,7 +1531,7 @@ export default function App() {
                   Unlock with Subscription Plan or Activate a License Key
                 </p>
                 <p className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
-                  Subscription Plans (NPR 111–9,631) unlock unlimited Voice &amp; Chat, Markets, Documents, Terminal, Browser, and BHAPUMA Home. Or activate an Admin License Key to unlock EVERYTHING (including all 18 Creation Studios).
+                  Every Subscription Plan (NPR 111–9,631) or License Key unlocks EVERYTHING: unlimited Voice &amp; Chat, all 18+ Creation Studios, Markets, Documents, Terminal, Browser, and BHAPUMA Home.
                 </p>
               </div>
 
@@ -1511,18 +1562,22 @@ export default function App() {
         )}
         {entitlement?.hasActiveSubscription && activeView === 'documents' && (
           <DocumentsView
-            hasPremiumFeaturesAccess={Boolean(entitlement?.hasPremiumFeaturesAccess)}
+            hasPremiumFeaturesAccess={Boolean(
+              entitlement?.hasPremiumFeaturesAccess || entitlement?.hasActiveSubscription
+            )}
             onNavigate={(v) => openView(v)}
           />
         )}
         {activeView === 'pc-link' && <PcLinkView onNavigate={(v) => openView(v)} />}
 
-        {/* 18 Creation Studios (strictly gated by separate 18 Premium Features payment) */}
+        {/* 18 Creation Studios (unlocked by any Subscription Plan or License Key) */}
         {(() => {
           const activeStudioMeta = STUDIOS_CATALOG.find((s) => s.id === activeView);
           if (!activeStudioMeta) return null;
-          if (!entitlement?.hasPremiumFeaturesAccess) {
-            const pkgPrice = entitlement?.premiumPackage?.priceNpr;
+          const canOpenStudio = Boolean(
+            entitlement?.hasPremiumFeaturesAccess || entitlement?.hasActiveSubscription
+          );
+          if (!canOpenStudio) {
             return (
               <div data-testid="premium-studio-lock-screen" className="w-full px-3 pt-2 pb-24 space-y-4">
                 <button
@@ -1554,15 +1609,10 @@ export default function App() {
 
                   <div className="neu-inset rounded-2xl p-3.5 space-y-1.5 text-xs text-slate-700 dark:text-slate-200">
                     <p className="font-bold text-slate-900 dark:text-white">
-                      License Key or Separate 18 Features Package Required
+                      Subscription Plan or License Key Required
                     </p>
                     <p className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
-                      Subscription Plans alone do not unlock the 18 Creation Studios. Purchase the 18 Premium Features package separately OR activate an Admin-issued License Key to unlock all features.
-                    </p>
-                    <p className="text-xs font-extrabold text-blue-700 dark:text-sky-300 pt-1">
-                      {typeof pkgPrice === 'number' && pkgPrice > 0
-                        ? `18 Premium Features Price: ${formatNprPrice(pkgPrice)}`
-                        : '18 Premium Features Price: Not yet configured by Admin'}
+                      Every Subscription Plan (NPR 111–9,631) and License Key unlocks all 18 Creation Studios automatically — no separate purchase is required.
                     </p>
                   </div>
 
@@ -1573,7 +1623,7 @@ export default function App() {
                     className="neu-btn-blue w-full py-3 rounded-2xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <Unlock className="w-4 h-4" />
-                    Activate License Key / Buy 18 Features
+                    Subscribe (NPR 111+) or Activate Key
                   </button>
                 </div>
               </div>
@@ -1581,7 +1631,7 @@ export default function App() {
           }
           return null;
         })()}
-        {entitlement?.hasPremiumFeaturesAccess && activeView === 'android-builder' && (
+        {(entitlement?.hasPremiumFeaturesAccess || entitlement?.hasActiveSubscription) && activeView === 'android-builder' && (
           <AndroidBuilderStudio
             key={studioLaunch.nonce}
             meta={getMeta('android-builder')}
@@ -1592,7 +1642,7 @@ export default function App() {
             onThinkingChange={handleThinkingChange}
           />
         )}
-        {entitlement?.hasPremiumFeaturesAccess && activeView === 'website-builder' && (
+        {(entitlement?.hasPremiumFeaturesAccess || entitlement?.hasActiveSubscription) && activeView === 'website-builder' && (
           <WebsiteBuilderStudio
             key={studioLaunch.nonce}
             meta={getMeta('website-builder')}
@@ -1603,7 +1653,7 @@ export default function App() {
             onThinkingChange={handleThinkingChange}
           />
         )}
-        {entitlement?.hasPremiumFeaturesAccess && activeView === 'maps-explorer' && (
+        {(entitlement?.hasPremiumFeaturesAccess || entitlement?.hasActiveSubscription) && activeView === 'maps-explorer' && (
           <MapsExplorerStudio
             key={studioLaunch.nonce}
             meta={getMeta('maps-explorer')}
@@ -1614,7 +1664,7 @@ export default function App() {
             onThinkingChange={handleThinkingChange}
           />
         )}
-        {entitlement?.hasPremiumFeaturesAccess && activeView === 'game-creator' && (
+        {(entitlement?.hasPremiumFeaturesAccess || entitlement?.hasActiveSubscription) && activeView === 'game-creator' && (
           <GameCreatorStudio
             key={studioLaunch.nonce}
             meta={getMeta('game-creator')}
@@ -1625,7 +1675,7 @@ export default function App() {
             onThinkingChange={handleThinkingChange}
           />
         )}
-        {entitlement?.hasPremiumFeaturesAccess && activeView === 'three-studio' && (
+        {(entitlement?.hasPremiumFeaturesAccess || entitlement?.hasActiveSubscription) && activeView === 'three-studio' && (
           <ThreeDStudio
             key={studioLaunch.nonce}
             meta={getMeta('three-studio')}
@@ -1636,7 +1686,7 @@ export default function App() {
             onThinkingChange={handleThinkingChange}
           />
         )}
-        {entitlement?.hasPremiumFeaturesAccess && activeView === 'xr-studio' && (
+        {(entitlement?.hasPremiumFeaturesAccess || entitlement?.hasActiveSubscription) && activeView === 'xr-studio' && (
           <ThreeDStudio
             key={studioLaunch.nonce}
             meta={getMeta('xr-studio')}
@@ -1648,7 +1698,7 @@ export default function App() {
             onThinkingChange={handleThinkingChange}
           />
         )}
-        {entitlement?.hasPremiumFeaturesAccess && activeView === 'image-generator' && (
+        {(entitlement?.hasPremiumFeaturesAccess || entitlement?.hasActiveSubscription) && activeView === 'image-generator' && (
           <ImageGeneratorStudio
             key={studioLaunch.nonce}
             meta={getMeta('image-generator')}
@@ -1659,7 +1709,7 @@ export default function App() {
             onThinkingChange={handleThinkingChange}
           />
         )}
-        {entitlement?.hasPremiumFeaturesAccess && activeView === 'video-creator' && (
+        {(entitlement?.hasPremiumFeaturesAccess || entitlement?.hasActiveSubscription) && activeView === 'video-creator' && (
           <VideoCreatorStudio
             key={studioLaunch.nonce}
             meta={getMeta('video-creator')}
@@ -1670,7 +1720,7 @@ export default function App() {
             onThinkingChange={handleThinkingChange}
           />
         )}
-        {entitlement?.hasPremiumFeaturesAccess && activeView === 'music-creator' && (
+        {(entitlement?.hasPremiumFeaturesAccess || entitlement?.hasActiveSubscription) && activeView === 'music-creator' && (
           <MusicCreatorStudio
             key={studioLaunch.nonce}
             meta={getMeta('music-creator')}
@@ -1681,7 +1731,7 @@ export default function App() {
             onThinkingChange={handleThinkingChange}
           />
         )}
-        {entitlement?.hasPremiumFeaturesAccess && activeView === 'tts-studio' && (
+        {(entitlement?.hasPremiumFeaturesAccess || entitlement?.hasActiveSubscription) && activeView === 'tts-studio' && (
           <TtsStudio
             key={studioLaunch.nonce}
             meta={getMeta('tts-studio')}
@@ -1692,11 +1742,14 @@ export default function App() {
             onThinkingChange={handleThinkingChange}
           />
         )}
-        {entitlement?.hasPremiumFeaturesAccess && activeView === 'voice-assistant' && (
+        {(entitlement?.hasPremiumFeaturesAccess || entitlement?.hasActiveSubscription) && activeView === 'voice-assistant' && (
           <VoiceAssistantStudio
             meta={getMeta('voice-assistant')}
             runState={runState}
             voiceName={settings.voiceName}
+            homeOrbMode={settings.homeOrbMode}
+            homeOrbImageUrl={settings.homeOrbImageUrl}
+            homeOrbRingEnabled={settings.homeOrbRingEnabled !== false}
             onToggleAssistant={toggleAssistant}
             onVoiceCommand={(q) => void executeCommand(q, 'voice')}
             onTestVoice={() =>
@@ -1708,7 +1761,7 @@ export default function App() {
             onBack={() => openView('home')}
           />
         )}
-        {entitlement?.hasPremiumFeaturesAccess && activeView === 'code-generator' && (
+        {(entitlement?.hasPremiumFeaturesAccess || entitlement?.hasActiveSubscription) && activeView === 'code-generator' && (
           <CodeGeneratorStudio
             key={studioLaunch.nonce}
             meta={getMeta('code-generator')}
@@ -1719,7 +1772,7 @@ export default function App() {
             onThinkingChange={handleThinkingChange}
           />
         )}
-        {entitlement?.hasPremiumFeaturesAccess && activeView === 'design-studio' && (
+        {(entitlement?.hasPremiumFeaturesAccess || entitlement?.hasActiveSubscription) && activeView === 'design-studio' && (
           <DesignStudio
             key={studioLaunch.nonce}
             meta={getMeta('design-studio')}
@@ -1730,7 +1783,7 @@ export default function App() {
             onThinkingChange={handleThinkingChange}
           />
         )}
-        {entitlement?.hasPremiumFeaturesAccess && activeView === 'database-builder' && (
+        {(entitlement?.hasPremiumFeaturesAccess || entitlement?.hasActiveSubscription) && activeView === 'database-builder' && (
           <DatabaseBuilderStudio
             key={studioLaunch.nonce}
             meta={getMeta('database-builder')}
@@ -1741,7 +1794,7 @@ export default function App() {
             onThinkingChange={handleThinkingChange}
           />
         )}
-        {entitlement?.hasPremiumFeaturesAccess && activeView === 'smart-lock' && (
+        {(entitlement?.hasPremiumFeaturesAccess || entitlement?.hasActiveSubscription) && activeView === 'smart-lock' && (
           <SmartLockStudio
             key={studioLaunch.nonce}
             meta={getMeta('smart-lock')}
@@ -1763,7 +1816,7 @@ export default function App() {
             onSaveCreation={saveCreation}
           />
         )}
-        {entitlement?.hasPremiumFeaturesAccess && activeView === 'file-analyzer' && (
+        {(entitlement?.hasPremiumFeaturesAccess || entitlement?.hasActiveSubscription) && activeView === 'file-analyzer' && (
           <FileAnalyzerStudio
             key={studioLaunch.nonce}
             meta={getMeta('file-analyzer')}
@@ -1774,7 +1827,7 @@ export default function App() {
             onThinkingChange={handleThinkingChange}
           />
         )}
-        {entitlement?.hasPremiumFeaturesAccess && activeView === 'workspace-tools' && (
+        {(entitlement?.hasPremiumFeaturesAccess || entitlement?.hasActiveSubscription) && activeView === 'workspace-tools' && (
           <WorkspaceToolsStudio
             key={studioLaunch.nonce}
             meta={getMeta('workspace-tools')}
@@ -1785,7 +1838,7 @@ export default function App() {
             onThinkingChange={handleThinkingChange}
           />
         )}
-        {entitlement?.hasPremiumFeaturesAccess && activeView === 'research-assistant' && (
+        {(entitlement?.hasPremiumFeaturesAccess || entitlement?.hasActiveSubscription) && activeView === 'research-assistant' && (
           <ResearchAssistantStudio
             key={studioLaunch.nonce}
             meta={getMeta('research-assistant')}

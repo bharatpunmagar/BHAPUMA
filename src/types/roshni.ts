@@ -38,6 +38,8 @@ export type CoreViewId =
 
 export type AssistantRunState = 'idle' | 'listening' | 'active' | 'thinking' | 'speaking';
 
+export type HomeOrbMode = 'siri' | 'apk-logo' | 'official-logo' | 'gallery';
+
 export interface StudioMeta {
   id: StudioId;
   number: number;
@@ -110,11 +112,16 @@ export interface RoshniSettings {
   wakeWordEnabled: boolean;
   autoMemory: boolean;
   chargerVoiceAlerts?: boolean;
+  batteryFullAlerts?: boolean;
   lowBatteryAlerts?: boolean;
   lowBatteryThreshold?: number;
   hourlyTimeAlerts?: boolean;
   messageArrivalAlerts?: boolean;
+  connectivityAlerts?: boolean;
   backgroundCompanionEnabled?: boolean;
+  homeOrbMode?: HomeOrbMode;
+  homeOrbImageUrl?: string;
+  homeOrbRingEnabled?: boolean;
 }
 
 export interface ThreePartSpec {

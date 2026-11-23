@@ -87,9 +87,16 @@ export function HomeView({
         )}
       </div>
 
-      {/* Central Neural Constellation Orb */}
+      {/* Central Siri / Customizable Home Icon Orb */}
       <div data-testid="roshni-orb-stage" className="flex-1 flex flex-col items-center justify-center py-2">
-        <RoshniOrb runState={runState} onToggle={onToggleAssistant} size={184} />
+        <RoshniOrb
+          runState={runState}
+          onToggle={onToggleAssistant}
+          size={184}
+          orbMode={settings.homeOrbMode}
+          customImageUrl={settings.homeOrbImageUrl}
+          ringEnabled={settings.homeOrbRingEnabled !== false}
+        />
       </div>
 
       {/* Compact Quick Actions + Context Cards + Prompt Bar */}

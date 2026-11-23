@@ -209,11 +209,16 @@ export const DEFAULT_SETTINGS: RoshniSettings = {
   wakeWordEnabled: true,
   autoMemory: true,
   chargerVoiceAlerts: true,
+  batteryFullAlerts: true,
   lowBatteryAlerts: true,
   lowBatteryThreshold: 20,
   hourlyTimeAlerts: true,
   messageArrivalAlerts: true,
+  connectivityAlerts: true,
   backgroundCompanionEnabled: true,
+  homeOrbMode: 'siri',
+  homeOrbImageUrl: '',
+  homeOrbRingEnabled: true,
 };
 
 export const DEFAULT_RULES: RoshniRule[] = [

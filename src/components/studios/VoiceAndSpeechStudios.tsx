@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Download, Mic, MicOff, Volume2 } from 'lucide-react';
-import type { AssistantRunState, SavedCreation, StudioMeta } from '../../types/roshni';
+import type { AssistantRunState, HomeOrbMode, SavedCreation, StudioMeta } from '../../types/roshni';
 import { playAudioDataUrlOverMedia, playRoshniVoice, primeMediaAudio } from '../../utils/audioPlayer';
 import { buildAuthHeaders } from '../../utils/licenseApi';
 import { StudioShell } from '../StudioShell';
@@ -191,6 +191,9 @@ export function VoiceAssistantStudio({
   meta,
   runState,
   voiceName = 'Aoede',
+  homeOrbMode,
+  homeOrbImageUrl,
+  homeOrbRingEnabled = true,
   onToggleAssistant,
   onVoiceCommand,
   onTestVoice,
@@ -200,6 +203,9 @@ export function VoiceAssistantStudio({
   meta: StudioMeta;
   runState: AssistantRunState;
   voiceName?: string;
+  homeOrbMode?: HomeOrbMode;
+  homeOrbImageUrl?: string;
+  homeOrbRingEnabled?: boolean;
   onToggleAssistant: () => void;
   onVoiceCommand: (text: string) => void;
   onTestVoice?: () => void;
@@ -228,7 +234,14 @@ export function VoiceAssistantStudio({
     >
       <div className="grid grid-cols-1 gap-4 items-center">
         <div className="neu-card rounded-3xl p-4 flex flex-col items-center space-y-3">
-          <RoshniOrb runState={runState} onToggle={onToggleAssistant} size={156} />
+          <RoshniOrb
+            runState={runState}
+            onToggle={onToggleAssistant}
+            size={156}
+            orbMode={homeOrbMode}
+            customImageUrl={homeOrbImageUrl}
+            ringEnabled={homeOrbRingEnabled}
+          />
           <div className="text-center">
             <div className="text-xs font-bold text-slate-900 dark:text-white">
               {runState === 'idle'

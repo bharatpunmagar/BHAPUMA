@@ -2,19 +2,20 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   Check,
   Copy,
+  FileText,
   KeyRound,
   Lock,
-  LogIn,
   LogOut,
   Palette,
+  QrCode,
   RefreshCw,
+  RotateCcw,
   Search,
-  ShieldAlert,
   ShieldCheck,
   Smartphone,
-  Sparkles,
   Unlock,
   Upload,
+  UserCheck,
   Users,
   X,
 } from 'lucide-react';
@@ -24,6 +25,8 @@ import type {
   BrandingConfig,
   EntitlementState,
   LicenseRecord,
+  LicenseStatus,
+  PaymentSettingsConfig,
   SubscriptionPlan,
   UserSummaryRecord,
 } from '../../types/license';
@@ -33,8 +36,8 @@ import {
   adminManageUserPremiumApi,
   adminManageUserSubscriptionApi,
   adminSaveBrandingApi,
+  adminSavePaymentSettingsApi,
   adminSavePlanApi,
-  adminSavePremiumPackageApi,
   adminUpdateKeyApi,
   fetchAdminOverviewApi,
 } from '../../utils/licenseApi';
@@ -42,13 +45,17 @@ import {
   mirrorAdminActivationToFirestore,
   mirrorAdminBrandingToFirestore,
   mirrorAdminLicenseToFirestore,
+  mirrorAdminPaymentSettingsToFirestore,
   mirrorAdminPlanToFirestore,
-  mirrorAdminPremiumPackageToFirestore,
-  signInWithGoogle,
   signOutGoogle,
 } from '../../utils/firebaseClient';
 import { compressImageForFirestore } from '../../utils/deviceIdentity';
-import { formatNprPrice, formatSecondsClock } from '../../utils/licenseLogic';
+import {
+  canShowSuperAdminPanel,
+  DEFAULT_PAYMENT_SETTINGS,
+  formatNprPrice,
+  formatSecondsClock,
+} from '../../utils/licenseLogic';
 
 interface AdminDashboardViewProps {
   firebaseUser: User | null;
@@ -56,7 +63,7 @@ interface AdminDashboardViewProps {
   onRefreshEntitlement: () => Promise<void>;
 }
 
-type AdminTab = 'overview' | 'users' | 'payments' | 'plans' | 'keys' | 'branding';
+type AdminTab = 'overview' | 'plans' | 'payments' | 'users' | 'keys' | 'payment_qr' | 'audit' | 'branding';
 
 export function AdminDashboardView({
   firebaseUser,
@@ -70,25 +77,24 @@ export function AdminDashboardView({
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [paymentFilter, setPaymentFilter] = useState<'all' | 'subscription' | 'premium_features'>('all');
+  const [licenseStatusFilter, setLicenseStatusFilter] = useState<'all' | LicenseStatus>('all');
 
   // Plan price drafts keyed by planId
   const [planPriceDrafts, setPlanPriceDrafts] = useState<Record<string, string>>({});
   const [planActiveDrafts, setPlanActiveDrafts] = useState<Record<string, boolean>>({});
 
-  // Separate 18 Premium Features package draft
-  const [premPriceDraft, setPremPriceDraft] = useState('');
-  const [premEnabledDraft, setPremEnabledDraft] = useState(false);
-
-  // Key generator state
+  // Key generator state (strictly 1 Key = 1 Device)
   const [genPlanId, setGenPlanId] = useState('plan-1m');
-  const [genMaxDevices, setGenMaxDevices] = useState(1);
   const [genQty, setGenQty] = useState(1);
   const [genName, setGenName] = useState('');
   const [genPhone, setGenPhone] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  // Branding editor state
+  // Branding & Payment QR editor states
   const [brandingDraft, setBrandingDraft] = useState<BrandingConfig>(entitlement.branding);
+  const [paymentQrDraft, setPaymentQrDraft] = useState<PaymentSettingsConfig>(
+    entitlement.paymentSettings || DEFAULT_PAYMENT_SETTINGS
+  );
 
   const syncDraftsFromOverview = useCallback((data: AdminOverviewData) => {
     const prices: Record<string, string> = {};
@@ -99,16 +105,23 @@ export function AdminDashboardView({
     }
     setPlanPriceDrafts(prices);
     setPlanActiveDrafts(actives);
-    setPremPriceDraft(
-      data.premiumPackage.priceNpr === null ? '' : String(data.premiumPackage.priceNpr)
-    );
-    setPremEnabledDraft(Boolean(data.premiumPackage.isEnabled));
     setBrandingDraft(data.branding);
+    setPaymentQrDraft(data.paymentSettings || DEFAULT_PAYMENT_SETTINGS);
   }, []);
 
+  const isAuthorizedSuperAdmin = canShowSuperAdminPanel({
+    user: firebaseUser,
+    entitlement,
+  });
+
   const loadOverview = useCallback(async () => {
-    if (!firebaseUser) {
+    if (!firebaseUser || !isAuthorizedSuperAdmin) {
       setOverview(null);
+      setAuthError(
+        firebaseUser
+          ? 'Only the sole owner Super Admin account can access the Super Admin Control Center.'
+          : null
+      );
       return;
     }
     setLoading(true);
@@ -119,11 +132,11 @@ export function AdminDashboardView({
       syncDraftsFromOverview(data);
     } catch (err) {
       setOverview(null);
-      setAuthError(err instanceof Error ? err.message : 'Admin access denied.');
+      setAuthError(err instanceof Error ? err.message : 'Super Admin authorization required.');
     } finally {
       setLoading(false);
     }
-  }, [firebaseUser, syncDraftsFromOverview]);
+  }, [firebaseUser, isAuthorizedSuperAdmin, syncDraftsFromOverview]);
 
   useEffect(() => {
     void loadOverview();
@@ -150,31 +163,6 @@ export function AdminDashboardView({
       await onRefreshEntitlement();
     } catch (err) {
       setStatusMsg(err instanceof Error ? err.message : 'Could not update plan.');
-    }
-  };
-
-  const handleSavePremiumPackage = async (e: FormEvent) => {
-    e.preventDefault();
-    setStatusMsg(null);
-    const trimmed = premPriceDraft.trim();
-    const parsedPrice = trimmed === '' ? null : Number(trimmed);
-    try {
-      const res = await adminSavePremiumPackageApi({
-        priceNpr: parsedPrice,
-        isEnabled: premEnabledDraft,
-      });
-      void mirrorAdminPremiumPackageToFirestore(res.premiumPackage).catch(() => {});
-      setStatusMsg(
-        `Updated 18 Premium Features Package: ${
-          res.premiumPackage.priceNpr !== null
-            ? formatNprPrice(res.premiumPackage.priceNpr)
-            : 'Price Unset'
-        } (${res.premiumPackage.isEnabled ? 'Enabled' : 'Disabled'}).`
-      );
-      await loadOverview();
-      await onRefreshEntitlement();
-    } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : 'Could not save 18 Premium Features package.');
     }
   };
 
@@ -241,7 +229,7 @@ export function AdminDashboardView({
     try {
       const res = await adminGenerateKeysApi({
         planId: genPlanId,
-        maxDevices: Number(genMaxDevices) || 1,
+        maxDevices: 1,
         quantity: Number(genQty) || 1,
         assignedToName: genName.trim() || undefined,
         assignedToPhone: genPhone.trim() || undefined,
@@ -249,7 +237,7 @@ export function AdminDashboardView({
       for (const lic of res.keys) {
         void mirrorAdminLicenseToFirestore(lic).catch(() => {});
       }
-      setStatusMsg(`Generated ${res.keys.length} subscription license key(s): ${res.keys[0]?.key || ''}`);
+      setStatusMsg(`Generated ${res.keys.length} 1-device subscription license key(s): ${res.keys[0]?.key || ''}`);
       setGenName('');
       setGenPhone('');
       await loadOverview();
@@ -270,13 +258,16 @@ export function AdminDashboardView({
       void mirrorAdminActivationToFirestore({
         id: `act_${Date.now()}`,
         licenseKey: lic.key,
-        deviceHash: '',
-        customerName: lic.assignedToName || 'Customer',
+        deviceHash: lic.boundDevices[0]?.deviceHash || '',
+        customerName: res.license.assignedToName || lic.assignedToName || 'Customer',
         action: patch.resetDevices
           ? 'device_reset'
+          : patch.reassign
+          ? 'reassigned'
           : patch.status === 'revoked'
           ? 'revoked'
           : 'reactivated',
+        detail: label,
         createdAt: new Date().toISOString(),
       }).catch(() => {});
       setStatusMsg(`${lic.key}: ${label}`);
@@ -284,6 +275,35 @@ export function AdminDashboardView({
       await onRefreshEntitlement();
     } catch (err) {
       setStatusMsg(err instanceof Error ? err.message : 'Key update failed.');
+    }
+  };
+
+  const handleSavePaymentQr = async (e: FormEvent) => {
+    e.preventDefault();
+    setStatusMsg(null);
+    try {
+      const res = await adminSavePaymentSettingsApi(paymentQrDraft);
+      void mirrorAdminPaymentSettingsToFirestore(res.paymentSettings).catch(() => {});
+      setPaymentQrDraft(res.paymentSettings);
+      setStatusMsg('Official Payment QR & payment settings updated successfully.');
+      await loadOverview();
+      await onRefreshEntitlement();
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : 'Failed to update payment QR settings.');
+    }
+  };
+
+  const handleRestoreOfficialQr = async () => {
+    setStatusMsg(null);
+    try {
+      const res = await adminSavePaymentSettingsApi({ resetToDefault: true });
+      void mirrorAdminPaymentSettingsToFirestore(res.paymentSettings).catch(() => {});
+      setPaymentQrDraft(res.paymentSettings);
+      setStatusMsg('Restored your exact original official Payment QR image.');
+      await loadOverview();
+      await onRefreshEntitlement();
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : 'Failed to restore official QR.');
     }
   };
 
@@ -300,78 +320,38 @@ export function AdminDashboardView({
     }
   };
 
-  if (!firebaseUser) {
-    return (
-      <div
-        data-testid="admin-auth-gate"
-        className="max-w-xl mx-auto px-4 pt-6 pb-28 space-y-4"
-      >
-        <div className="neu-card rounded-3xl p-6 text-center space-y-4">
-          <div className="w-12 h-12 rounded-2xl neu-inset mx-auto flex items-center justify-center text-blue-600">
-            <ShieldCheck className="w-6 h-6" />
-          </div>
-          <div className="space-y-1">
-            <h1 className="text-lg font-extrabold text-slate-900 dark:text-white">
-              Admin Dashboard Login
-            </h1>
-            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              Sign in with the authorized Admin Google account to manage Subscriptions, 18 Premium Features Pricing, Users, Payments, and Live Branding.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => void signInWithGoogle().catch((e) => setAuthError(String(e)))}
-            data-testid="admin-google-signin-btn"
-            className="neu-btn-blue px-6 py-3 rounded-2xl text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
-          >
-            <LogIn className="w-4 h-4" />
-            Sign in with Google Admin
-          </button>
-          {authError && (
-            <p className="text-xs font-semibold text-rose-600">{authError}</p>
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  if (authError && !overview) {
-    return (
-      <div
-        data-testid="admin-denied-panel"
-        className="max-w-xl mx-auto px-4 pt-6 pb-28 space-y-4"
-      >
-        <div className="neu-card rounded-3xl p-6 text-center space-y-4">
-          <ShieldAlert className="w-10 h-10 text-rose-600 mx-auto" />
-          <div className="space-y-1">
-            <h1 className="text-lg font-extrabold text-slate-900 dark:text-white">
-              Admin Authorization Required
-            </h1>
-            <p className="text-xs text-slate-600 dark:text-slate-300">
-              Signed in as <span className="font-mono font-bold">{firebaseUser.email}</span>. {authError}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => void signOutGoogle()}
-            className="neu-pill px-5 py-2.5 rounded-2xl text-xs font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-2 cursor-pointer"
-          >
-            <LogOut className="w-4 h-4" />
-            Switch Google Account
-          </button>
-        </div>
-      </div>
-    );
+  if (!firebaseUser || !isAuthorizedSuperAdmin) {
+    return null;
   }
 
   const q = search.trim().toLowerCase();
-  const licenses = (overview?.licenses || []).filter(
-    (l) =>
-      !q ||
+  const allLicenses = overview?.licenses || [];
+  const licenses = allLicenses.filter((l) => {
+    if (licenseStatusFilter !== 'all' && l.status !== licenseStatusFilter) return false;
+    if (!q) return true;
+    return (
       l.key.toLowerCase().includes(q) ||
       l.assignedToName.toLowerCase().includes(q) ||
       l.assignedToPhone.toLowerCase().includes(q) ||
+      (l.ownerEmail || '').toLowerCase().includes(q) ||
+      (l.ownerUid || '').toLowerCase().includes(q) ||
+      l.boundDevices.some(
+        (d) =>
+          d.deviceHash.toLowerCase().includes(q) ||
+          d.deviceLabel.toLowerCase().includes(q)
+      ) ||
       l.planName.toLowerCase().includes(q)
+    );
+  });
+  const auditLogs = (overview?.activations || []).filter(
+    (a) =>
+      !q ||
+      a.licenseKey.toLowerCase().includes(q) ||
+      a.customerName.toLowerCase().includes(q) ||
+      a.action.toLowerCase().includes(q) ||
+      (a.detail || '').toLowerCase().includes(q) ||
+      (a.actorEmail || '').toLowerCase().includes(q) ||
+      (a.deviceHash || '').toLowerCase().includes(q)
   );
   const payments = (overview?.payments || []).filter((p) => {
     if (paymentFilter !== 'all' && p.purchaseType !== paymentFilter) return false;
@@ -405,14 +385,16 @@ export function AdminDashboardView({
       data-testid="admin-dashboard-view"
       className="max-w-4xl mx-auto px-3.5 pt-2 pb-28 space-y-3.5"
     >
-      {/* Top Admin Header */}
+      {/* Top Super Admin Header */}
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
           <h1 className="text-lg font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
             <ShieldCheck className="w-5 h-5 text-emerald-600 shrink-0" />
-            <span className="truncate">Admin Dashboard</span>
+            <span className="truncate">Super Admin Control Center</span>
           </h1>
-          <p className="text-[11px] font-mono text-slate-500 truncate">{firebaseUser.email}</p>
+          <p className="text-[11px] font-mono text-slate-500 truncate">
+            {firebaseUser.email} · Sole Owner (Delegation Disabled)
+          </p>
         </div>
         <div className="flex items-center gap-1.5">
           <button
@@ -439,10 +421,12 @@ export function AdminDashboardView({
         {(
           [
             { id: 'overview', label: 'Overview' },
-            { id: 'plans', label: 'Plans & 18-Features' },
+            { id: 'keys', label: `Keys (${allLicenses.length})` },
             { id: 'payments', label: `Payments (${pendingSubCount + pendingPremCount})` },
+            { id: 'payment_qr', label: 'Payment QR' },
+            { id: 'audit', label: `Audit Logs (${overview?.activations.length || 0})` },
             { id: 'users', label: `Users (${overview?.users.length || 0})` },
-            { id: 'keys', label: `Keys (${overview?.licenses.length || 0})` },
+            { id: 'plans', label: 'Plans' },
             { id: 'branding', label: 'Branding' },
           ] as const
         ).map((t) => (
@@ -450,6 +434,7 @@ export function AdminDashboardView({
             key={t.id}
             type="button"
             onClick={() => setTab(t.id)}
+            data-testid={`admin-tab-${t.id}`}
             className={`px-3 py-1.5 rounded-full text-[11px] font-bold whitespace-nowrap cursor-pointer ${
               tab === t.id
                 ? 'neu-btn-blue text-white'
@@ -468,14 +453,14 @@ export function AdminDashboardView({
       )}
 
       {/* Search Bar */}
-      {(tab === 'overview' || tab === 'users' || tab === 'keys' || tab === 'payments') && (
+      {(tab === 'overview' || tab === 'users' || tab === 'keys' || tab === 'payments' || tab === 'audit') && (
         <div className="neu-inset rounded-full px-3.5 py-2 flex items-center gap-2">
           <Search className="w-3.5 h-3.5 text-slate-500 shrink-0" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search customer, email, phone, TXN ID, license key..."
+            placeholder="Search customer, email, device ID, TXN ID, license key..."
             className="bg-transparent w-full text-xs text-slate-900 dark:text-white focus:outline-none"
           />
         </div>
@@ -547,29 +532,11 @@ export function AdminDashboardView({
 
           <div className="neu-card rounded-3xl p-4 space-y-2">
             <h2 className="text-xs font-bold uppercase text-slate-600 dark:text-slate-300">
-              18 Premium Features Package Status
+              All-Inclusive Plan Policy
             </h2>
-            <div className="neu-inset rounded-2xl p-3 flex items-center justify-between gap-2 text-xs">
-              <div>
-                <div className="font-bold text-slate-900 dark:text-white">
-                  {overview.premiumPackage.name}
-                </div>
-                <div className="text-[11px] text-slate-500">
-                  {overview.premiumPackage.priceNpr !== null
-                    ? formatNprPrice(overview.premiumPackage.priceNpr)
-                    : 'Not Configured Yet'}
-                </div>
-              </div>
-              <span
-                className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase ${
-                  overview.premiumPackage.isEnabled
-                    ? 'bg-emerald-500/15 text-emerald-700'
-                    : 'bg-rose-500/15 text-rose-700'
-                }`}
-              >
-                {overview.premiumPackage.isEnabled ? 'Enabled' : 'Disabled'}
-              </span>
-            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              Every Subscription Plan (NPR 111–9,631) and License Key now automatically unlocks all 18+ Creation Studios, Markets, Documents, Terminal, Browser, and BHAPUMA Home with no separate add-on charge.
+            </p>
           </div>
         </div>
       )}
@@ -647,58 +614,6 @@ export function AdminDashboardView({
               ))}
             </div>
           </div>
-
-          {/* Separate 18 Premium Features Package Pricing Configurator */}
-          <form
-            onSubmit={(e) => void handleSavePremiumPackage(e)}
-            data-testid="admin-premium-package-form"
-            className="neu-card rounded-3xl p-4 space-y-3"
-          >
-            <div>
-              <h2 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-amber-500" />
-                Separate 18 Premium Features Package Price (NPR)
-              </h2>
-              <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                No default price is hardcoded. Set a custom NPR price and enable it when ready for separate purchase.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3">
-              <label className="flex items-center gap-1.5 text-xs font-mono">
-                <span className="font-bold">NPR</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={1000000}
-                  value={premPriceDraft}
-                  onChange={(e) => setPremPriceDraft(e.target.value)}
-                  placeholder="Enter price (e.g. 1499)"
-                  data-testid="admin-premium-price-input"
-                  className="neu-inset w-44 rounded-xl px-3 py-2 text-xs font-mono text-slate-900 dark:text-white"
-                />
-              </label>
-
-              <label className="neu-inset rounded-xl px-3 py-2 text-xs font-semibold flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={premEnabledDraft}
-                  onChange={(e) => setPremEnabledDraft(e.target.checked)}
-                  data-testid="admin-premium-enable-checkbox"
-                  className="accent-blue-600"
-                />
-                Enable Purchase
-              </label>
-
-              <button
-                type="submit"
-                data-testid="admin-save-premium-btn"
-                className="neu-btn-blue px-4 py-2 rounded-xl text-xs font-bold cursor-pointer"
-              >
-                Save 18-Features Config
-              </button>
-            </div>
-          </form>
 
           {/* Daily Trial Usage & Audit Logs */}
           <div className="neu-card rounded-3xl p-4 space-y-2">
@@ -871,14 +786,20 @@ export function AdminDashboardView({
         </div>
       )}
 
-      {/* TAB: KEYS & DEVICE MANAGEMENT */}
+      {/* TAB: KEYS & DEVICE MANAGEMENT (STRICT ONE KEY = ONE DEVICE) */}
       {tab === 'keys' && (
         <div className="space-y-3">
           <form onSubmit={(e) => void handleGenerateKeys(e)} className="neu-card rounded-3xl p-4 space-y-3">
-            <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-              <KeyRound className="w-4 h-4 text-blue-600" />
-              Generate Subscription License Keys
-            </h2>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                <KeyRound className="w-4 h-4 text-blue-600" />
+                Generate License Keys
+              </h2>
+              <span className="px-2.5 py-0.5 rounded-full bg-blue-500/15 text-blue-700 dark:text-sky-300 text-[10px] font-extrabold uppercase inline-flex items-center gap-1">
+                <Lock className="w-3 h-3" />
+                1 Key = 1 Device &amp; Account
+              </span>
+            </div>
 
             <select
               value={genPlanId}
@@ -893,17 +814,12 @@ export function AdminDashboardView({
             </select>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <label className="text-[11px] space-y-1">
-                <span className="font-semibold text-slate-600 dark:text-slate-300">Max Devices</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={500}
-                  value={genMaxDevices}
-                  onChange={(e) => setGenMaxDevices(Number(e.target.value))}
-                  className="neu-inset w-full rounded-xl px-2.5 py-1.5 text-xs font-mono text-slate-900 dark:text-white"
-                />
-              </label>
+              <div className="text-[11px] space-y-1">
+                <span className="font-semibold text-slate-600 dark:text-slate-300">Binding Policy</span>
+                <div className="neu-inset w-full rounded-xl px-2.5 py-1.5 text-xs font-mono font-bold text-blue-700 dark:text-sky-300">
+                  1 Device Only
+                </div>
+              </div>
               <label className="text-[11px] space-y-1">
                 <span className="font-semibold text-slate-600 dark:text-slate-300">Quantity</span>
                 <input
@@ -942,25 +858,189 @@ export function AdminDashboardView({
               data-testid="admin-generate-key-btn"
               className="neu-btn-blue w-full py-2.5 rounded-2xl text-xs font-bold cursor-pointer"
             >
-              Generate Subscription License Key(s)
+              Generate 1-Device License Key(s)
             </button>
           </form>
 
-          <div className="space-y-2.5">
-            {licenses.map((lic) => (
-              <LicenseRowCard
-                key={lic.key}
-                license={lic}
-                copied={copiedKey === lic.key}
-                onCopy={() => {
-                  void navigator.clipboard?.writeText(lic.key);
-                  setCopiedKey(lic.key);
-                  window.setTimeout(() => setCopiedKey(null), 1500);
-                }}
-                onPatch={(patch, label) => void handlePatchKey(lic, patch, label)}
-              />
+          {/* Status Filter Bar: Unused, Active, Revoked, Expired */}
+          <div className="flex gap-1.5 flex-wrap">
+            {(
+              [
+                { id: 'all', label: `All (${allLicenses.length})` },
+                { id: 'unused', label: `Unused (${allLicenses.filter((l) => l.status === 'unused').length})` },
+                { id: 'active', label: `Active (${allLicenses.filter((l) => l.status === 'active').length})` },
+                { id: 'revoked', label: `Revoked (${allLicenses.filter((l) => l.status === 'revoked').length})` },
+                { id: 'expired', label: `Expired (${allLicenses.filter((l) => l.status === 'expired').length})` },
+              ] as const
+            ).map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setLicenseStatusFilter(f.id)}
+                data-testid={`license-filter-${f.id}`}
+                className={`px-3 py-1.5 rounded-full text-[11px] font-bold cursor-pointer ${
+                  licenseStatusFilter === f.id
+                    ? 'neu-btn-blue text-white'
+                    : 'neu-pill text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                {f.label}
+              </button>
             ))}
           </div>
+
+          <div className="space-y-2.5">
+            {licenses.length === 0 ? (
+              <div className="neu-card rounded-3xl p-5 text-center text-xs text-slate-500">
+                No license keys match the current filter.
+              </div>
+            ) : (
+              licenses.map((lic) => (
+                <LicenseRowCard
+                  key={lic.key}
+                  license={lic}
+                  copied={copiedKey === lic.key}
+                  onCopy={() => {
+                    void navigator.clipboard?.writeText(lic.key);
+                    setCopiedKey(lic.key);
+                    window.setTimeout(() => setCopiedKey(null), 1500);
+                  }}
+                  onPatch={(patch, label) => void handlePatchKey(lic, patch, label)}
+                />
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB: OFFICIAL PAYMENT QR & SETTINGS (SUPER ADMIN ONLY) */}
+      {tab === 'payment_qr' && (
+        <form onSubmit={(e) => void handleSavePaymentQr(e)} className="neu-card rounded-3xl p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <QrCode className="w-4 h-4 text-blue-600" />
+              Official Payment QR &amp; Settings (Super Admin Only)
+            </h2>
+            <button
+              type="button"
+              onClick={() => void handleRestoreOfficialQr()}
+              data-testid="restore-official-qr-btn"
+              className="neu-pill px-3 py-1.5 rounded-full text-[11px] font-bold text-blue-700 dark:text-sky-300 inline-flex items-center gap-1 cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              Restore Original QR
+            </button>
+          </div>
+
+          <div className="bg-white rounded-2xl p-2 w-fit mx-auto shadow-sm">
+            <img
+              src={paymentQrDraft.qrImageUrl}
+              alt={paymentQrDraft.paymentTitle}
+              data-testid="admin-qr-preview"
+              className="w-52 h-52 object-contain block mx-auto"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <label className="space-y-1 text-xs">
+              <span className="font-semibold text-slate-600 dark:text-slate-300">Payment Card Title</span>
+              <input
+                type="text"
+                value={paymentQrDraft.paymentTitle}
+                onChange={(e) => setPaymentQrDraft((p) => ({ ...p, paymentTitle: e.target.value }))}
+                className="neu-inset w-full rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white"
+              />
+            </label>
+            <label className="space-y-1 text-xs">
+              <span className="font-semibold text-slate-600 dark:text-slate-300">Recipient Name</span>
+              <input
+                type="text"
+                value={paymentQrDraft.paymentRecipient}
+                onChange={(e) => setPaymentQrDraft((p) => ({ ...p, paymentRecipient: e.target.value }))}
+                className="neu-inset w-full rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white"
+              />
+            </label>
+            <label className="space-y-1 text-xs sm:col-span-2">
+              <span className="font-semibold text-slate-600 dark:text-slate-300">WhatsApp Proof Number (digits only)</span>
+              <input
+                type="text"
+                value={paymentQrDraft.whatsappNumber}
+                onChange={(e) => setPaymentQrDraft((p) => ({ ...p, whatsappNumber: e.target.value }))}
+                className="neu-inset w-full rounded-xl px-3 py-2 text-xs font-mono text-slate-900 dark:text-white"
+              />
+            </label>
+            <label className="space-y-1 text-xs sm:col-span-2">
+              <span className="font-semibold text-slate-600 dark:text-slate-300">Payment Instructions</span>
+              <textarea
+                rows={2}
+                value={paymentQrDraft.paymentInstructions}
+                onChange={(e) => setPaymentQrDraft((p) => ({ ...p, paymentInstructions: e.target.value }))}
+                className="neu-inset w-full rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white"
+              />
+            </label>
+          </div>
+
+          <label className="neu-inset rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs cursor-pointer">
+            <span className="flex items-center gap-2">
+              <Upload className="w-4 h-4 text-blue-600" />
+              <span>Upload Replacement QR Image (Optional)</span>
+            </span>
+            <input
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                const compressed = await compressImageForFirestore(file, 200000);
+                setPaymentQrDraft((p) => ({ ...p, qrImageUrl: compressed }));
+              }}
+            />
+          </label>
+
+          <button type="submit" className="neu-btn-blue w-full py-2.5 rounded-2xl text-xs font-bold cursor-pointer">
+            Save Payment QR &amp; Settings
+          </button>
+        </form>
+      )}
+
+      {/* TAB: IMMUTABLE AUDIT LOGS */}
+      {tab === 'audit' && (
+        <div data-testid="admin-audit-logs-tab" className="neu-card rounded-3xl p-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+              <FileText className="w-4 h-4 text-blue-600" />
+              Immutable Administrative &amp; Security Audit Logs
+            </h2>
+            <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-extrabold uppercase">
+              Append-Only · Uneditable
+            </span>
+          </div>
+
+          {auditLogs.length === 0 ? (
+            <div className="text-xs text-slate-500 py-4 text-center">No audit events recorded yet.</div>
+          ) : (
+            <div className="space-y-2">
+              {auditLogs.slice(0, 100).map((a) => (
+                <div key={a.id} className="neu-inset rounded-2xl p-3 text-[11px] space-y-1">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="font-mono font-extrabold text-slate-900 dark:text-white">
+                      {a.action.toUpperCase()} · {a.licenseKey}
+                    </span>
+                    <span className="font-mono text-[10px] text-slate-500">
+                      {new Date(a.createdAt).toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="text-slate-700 dark:text-slate-200">{a.detail || a.customerName}</div>
+                  <div className="flex flex-wrap gap-2 text-[10px] font-mono text-slate-500">
+                    {a.actorEmail && <span>Actor: {a.actorEmail}</span>}
+                    {a.accountEmail && <span>Account: {a.accountEmail}</span>}
+                    {a.deviceHash && <span>Device: {a.deviceHash}</span>}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -1255,27 +1335,42 @@ function LicenseRowCard({
   onCopy: () => void;
   onPatch: (patch: Parameters<typeof adminUpdateKeyApi>[1], label: string) => void;
 }) {
-  const [maxDev, setMaxDev] = useState(license.maxDevices);
   const [expiryDate, setExpiryDate] = useState(
     license.expiresAtIso ? license.expiresAtIso.slice(0, 10) : ''
   );
+  const [reassignOpen, setReassignOpen] = useState(false);
+  const [reassignName, setReassignName] = useState(license.assignedToName || '');
+  const [reassignPhone, setReassignPhone] = useState(license.assignedToPhone || '');
+  const [reassignEmail, setReassignEmail] = useState(license.ownerEmail || '');
+  const [reassignUid, setReassignUid] = useState(license.ownerUid || '');
+  const [clearOldDevice, setClearOldDevice] = useState(true);
+
+  const boundDev = license.boundDevices[0];
+  const statusColors: Record<LicenseStatus, string> = {
+    unused: 'bg-slate-500/15 text-slate-700 dark:text-slate-300',
+    active: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+    revoked: 'bg-rose-500/15 text-rose-700 dark:text-rose-300',
+    expired: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+  };
 
   return (
-    <div className="neu-card rounded-3xl p-3.5 space-y-2.5">
-      <div className="flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <div className="font-mono text-xs font-extrabold text-slate-900 dark:text-white truncate">
-            {license.key}
+    <div data-testid={`license-card-${license.key}`} className="neu-card rounded-3xl p-3.5 space-y-2.5">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0 space-y-0.5">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="font-mono text-xs font-extrabold text-slate-900 dark:text-white">
+              {license.key}
+            </span>
+            <span
+              data-testid={`license-status-${license.key}`}
+              className={`px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase ${statusColors[license.status]}`}
+            >
+              {license.status}
+            </span>
           </div>
           <div className="text-[11px] text-slate-600 dark:text-slate-300">
-            {license.planName} · {formatNprPrice(license.priceNpr)} ·{' '}
-            <span className="font-bold uppercase">{license.status}</span>
+            {license.planName} · {formatNprPrice(license.priceNpr)} · 1 Device Limit
           </div>
-          {license.assignedToName && (
-            <div className="text-[11px] text-slate-500">
-              {license.assignedToName} {license.assignedToPhone ? `(${license.assignedToPhone})` : ''}
-            </div>
-          )}
         </div>
 
         <button
@@ -1288,61 +1383,72 @@ function LicenseRowCard({
         </button>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 text-[11px]">
-        <span className="neu-inset px-2.5 py-1 rounded-xl font-mono inline-flex items-center gap-1">
-          <Smartphone className="w-3 h-3" />
-          {license.boundDevices.length}/{license.maxDevices}
-        </span>
+      {/* Linked Account & Permanently Bound Device Details */}
+      <div className="neu-inset rounded-2xl p-2.5 text-[11px] grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <div className="space-y-0.5 min-w-0">
+          <div className="text-[10px] font-bold uppercase text-slate-500 flex items-center gap-1">
+            <UserCheck className="w-3 h-3 text-blue-600" />
+            Linked Account
+          </div>
+          <div className="font-bold text-slate-900 dark:text-white truncate">
+            {license.assignedToName || 'Unassigned Holder'}
+          </div>
+          <div className="font-mono text-[10px] text-slate-500 truncate">
+            {license.ownerEmail || license.ownerUid || 'Not bound to account yet'}
+            {license.assignedToPhone ? ` · ${license.assignedToPhone}` : ''}
+          </div>
+        </div>
 
-        <div className="flex items-center gap-1">
+        <div className="space-y-0.5 min-w-0">
+          <div className="text-[10px] font-bold uppercase text-slate-500 flex items-center gap-1">
+            <Smartphone className="w-3 h-3 text-emerald-600" />
+            Bound Device ({Math.min(1, license.boundDevices.length)}/1)
+          </div>
+          {boundDev ? (
+            <>
+              <div className="font-bold text-slate-900 dark:text-white truncate">
+                {boundDev.deviceLabel}
+              </div>
+              <div className="font-mono text-[10px] text-slate-500 truncate">
+                ID: {boundDev.deviceHash} · {new Date(boundDev.boundAt).toLocaleDateString()}
+              </div>
+            </>
+          ) : (
+            <div className="text-[11px] text-slate-500">No device bound yet (awaiting first activation)</div>
+          )}
+        </div>
+      </div>
+
+      {!license.isLifetime && (
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
           <input
-            type="number"
-            min={1}
-            max={500}
-            value={maxDev}
-            onChange={(e) => setMaxDev(Number(e.target.value))}
-            aria-label="Device limit"
-            className="neu-inset w-14 rounded-lg px-2 py-1 text-xs font-mono text-slate-900 dark:text-white"
+            type="date"
+            value={expiryDate}
+            onChange={(e) => setExpiryDate(e.target.value)}
+            aria-label="Expiry date"
+            className="neu-inset rounded-lg px-2 py-1 text-[11px] font-mono text-slate-900 dark:text-white"
           />
           <button
             type="button"
-            onClick={() => onPatch({ maxDevices: maxDev }, `Max devices -> ${maxDev}`)}
-            className="neu-pill px-2 py-1 rounded-lg font-bold cursor-pointer"
+            onClick={() =>
+              expiryDate &&
+              onPatch({ expiresAtIso: `${expiryDate}T23:59:59.000Z` }, `Expiry -> ${expiryDate}`)
+            }
+            className="neu-pill px-2.5 py-1 rounded-lg font-bold cursor-pointer"
           >
-            Set Limit
+            Update Expiry
           </button>
         </div>
+      )}
 
-        {!license.isLifetime && (
-          <div className="flex items-center gap-1">
-            <input
-              type="date"
-              value={expiryDate}
-              onChange={(e) => setExpiryDate(e.target.value)}
-              aria-label="Expiry date"
-              className="neu-inset rounded-lg px-2 py-1 text-[11px] font-mono text-slate-900 dark:text-white"
-            />
-            <button
-              type="button"
-              onClick={() =>
-                expiryDate &&
-                onPatch({ expiresAtIso: `${expiryDate}T23:59:59.000Z` }, `Expiry -> ${expiryDate}`)
-              }
-              className="neu-pill px-2 py-1 rounded-lg font-bold cursor-pointer"
-            >
-              Update Expiry
-            </button>
-          </div>
-        )}
-      </div>
-
+      {/* Super Admin Control Actions: Revoke, Reset, Reassign */}
       <div className="flex flex-wrap gap-1.5">
         <button
           type="button"
           onClick={() =>
             onPatch(
               { status: license.status === 'revoked' ? 'active' : 'revoked' },
-              license.status === 'revoked' ? 'Reactivated' : 'Deactivated'
+              license.status === 'revoked' ? 'Reactivated' : 'Revoked'
             )
           }
           className={`px-3 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer ${
@@ -1351,17 +1457,95 @@ function LicenseRowCard({
               : 'neu-pill text-rose-600'
           }`}
         >
-          {license.status === 'revoked' ? 'Activate Key' : 'Deactivate Key'}
+          {license.status === 'revoked' ? 'Activate Key' : 'Revoke Key'}
         </button>
 
         <button
           type="button"
-          onClick={() => onPatch({ resetDevices: true }, 'Device binding reset')}
+          onClick={() =>
+            onPatch({ resetDevices: true }, 'Reset device & account binding')
+          }
           className="neu-pill px-3 py-1.5 rounded-xl text-[11px] font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
         >
-          Reset Device Binding
+          Reset Binding
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setReassignOpen((v) => !v)}
+          className="neu-pill px-3 py-1.5 rounded-xl text-[11px] font-bold text-blue-700 dark:text-sky-300 cursor-pointer"
+        >
+          {reassignOpen ? 'Close Reassign' : 'Reassign Key'}
         </button>
       </div>
+
+      {reassignOpen && (
+        <div className="neu-inset rounded-2xl p-3 space-y-2 text-xs">
+          <div className="text-[11px] font-bold text-slate-800 dark:text-slate-100">
+            Reassign License Key to Another Account / Holder
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <input
+              type="text"
+              value={reassignName}
+              onChange={(e) => setReassignName(e.target.value)}
+              placeholder="New Holder Name"
+              className="neu-card rounded-xl px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
+            />
+            <input
+              type="text"
+              value={reassignPhone}
+              onChange={(e) => setReassignPhone(e.target.value)}
+              placeholder="Phone Number"
+              className="neu-card rounded-xl px-2.5 py-1.5 text-xs font-mono text-slate-900 dark:text-white"
+            />
+            <input
+              type="email"
+              value={reassignEmail}
+              onChange={(e) => setReassignEmail(e.target.value)}
+              placeholder="Google Account Email (optional)"
+              className="neu-card rounded-xl px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
+            />
+            <input
+              type="text"
+              value={reassignUid}
+              onChange={(e) => setReassignUid(e.target.value)}
+              placeholder="Firebase Account UID (optional)"
+              className="neu-card rounded-xl px-2.5 py-1.5 text-xs font-mono text-slate-900 dark:text-white"
+            />
+          </div>
+          <label className="flex items-center gap-1.5 text-[11px] text-slate-700 dark:text-slate-200 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={clearOldDevice}
+              onChange={(e) => setClearOldDevice(e.target.checked)}
+              className="accent-blue-600"
+            />
+            Unbind previous device so new user can activate on their 1 device
+          </label>
+          <button
+            type="button"
+            onClick={() => {
+              onPatch(
+                {
+                  reassign: {
+                    assignedToName: reassignName.trim(),
+                    assignedToPhone: reassignPhone.trim(),
+                    ownerEmail: reassignEmail.trim(),
+                    ownerUid: reassignUid.trim(),
+                    resetDeviceBinding: clearOldDevice,
+                  },
+                },
+                `Reassigned to ${reassignName.trim() || reassignEmail.trim() || 'new user'}`
+              );
+              setReassignOpen(false);
+            }}
+            className="neu-btn-blue px-4 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer"
+          >
+            Confirm Reassign
+          </button>
+        </div>
+      )}
     </div>
   );
 }

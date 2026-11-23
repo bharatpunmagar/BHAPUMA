@@ -1,4 +1,11 @@
 import { pickBestVoiceIndexForGender, sanitizeTextForSpeech } from './studioLogic';
+import {
+  getNativeBridge,
+  pickBestOfflineNepaliVoice,
+  readCachedOfflineVoiceAudio,
+  splitSpeechClauses,
+  writeCachedOfflineVoiceAudio,
+} from './deviceCompanion';
 import { isMaleVoiceName } from './aiPersonalization';
 
 let activeAudioEl: HTMLAudioElement | null = null;
@@ -130,6 +137,12 @@ async function fetchTtsAudioDataUrl(
   const cached = ttsCache.get(cacheKey);
   if (cached) return cached;
 
+  const persisted = await readCachedOfflineVoiceAudio(spoken, chosenVoice);
+  if (persisted) {
+    ttsCache.set(cacheKey, persisted);
+    return persisted;
+  }
+
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return null;
   }
@@ -144,16 +157,20 @@ async function fetchTtsAudioDataUrl(
 
   const promise = (async (): Promise<string | null> => {
     for (let attempt = 0; attempt < 2; attempt++) {
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 6500);
       try {
         const res = await fetch('/api/ai/tts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
           body: JSON.stringify({
             text: spoken,
             voiceName: chosenVoice,
             style: styleOverride || defaultStyle,
           }),
         });
+        window.clearTimeout(timeoutId);
         const data = await res.json();
         if (res.ok && data?.audioDataUrl) {
           if (ttsCache.size >= 24) {
@@ -161,14 +178,18 @@ async function fetchTtsAudioDataUrl(
             if (oldest) ttsCache.delete(oldest);
           }
           ttsCache.set(cacheKey, data.audioDataUrl);
+          if (spoken.length <= 260) {
+            void writeCachedOfflineVoiceAudio(spoken, chosenVoice, data.audioDataUrl as string);
+          }
           return data.audioDataUrl as string;
         }
         if (res.ok && data?.fallback) {
           break;
         }
       } catch {
+        window.clearTimeout(timeoutId);
         if (attempt === 0) {
-          await new Promise((r) => window.setTimeout(r, 200));
+          await new Promise((r) => window.setTimeout(r, 180));
         }
       }
     }
@@ -355,18 +376,47 @@ export async function playAudioDataUrlOverMedia(audioDataUrl: string): Promise<v
 async function speakFallback(
   spoken: string,
   gender: 'female' | 'male' = 'female',
-  langHint = 'hi-IN'
+  langHint = 'ne-NP'
 ): Promise<void> {
+  const isNepaliOrHindi = /[\u0900-\u097F]/.test(spoken) || /^ne|^hi/i.test(langHint);
+
+  // Inside Android APK WebView, route offline voice to native TextToSpeech (which checks WAV cache + offline voices)
+  const nativeBridge = getNativeBridge();
+  if (nativeBridge) {
+    try {
+      if (isNepaliOrHindi && nativeBridge.speakNepali) {
+        nativeBridge.speakNepali(spoken);
+        return;
+      }
+      if (!isNepaliOrHindi && nativeBridge.speakEnglish) {
+        nativeBridge.speakEnglish(spoken);
+        return;
+      }
+      if (nativeBridge.speakNepali) {
+        nativeBridge.speakNepali(spoken);
+        return;
+      }
+    } catch {
+      // fall through to Web SpeechSynthesis
+    }
+  }
+
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
   const voices = await getSpeechSynthesisVoices();
   let chosenVoice: SpeechSynthesisVoice | undefined;
-  if (langHint.startsWith('en')) {
+
+  if (langHint.startsWith('en') && !/[\u0900-\u097F]/.test(spoken)) {
     const matcher =
       gender === 'male'
         ? /male|david|mark|daniel|alex|george|google/i
-        : /female|aria|jenny|samantha|zira|google/i;
-    chosenVoice = voices.find((v) => /^en/i.test(v.lang) && matcher.test(v.name));
+        : /female|aria|jenny|samantha|zira|natural|google/i;
+    chosenVoice =
+      voices.find((v) => /^en/i.test(v.lang) && v.localService !== false && matcher.test(v.name)) ||
+      voices.find((v) => /^en/i.test(v.lang) && matcher.test(v.name));
+  } else if (isNepaliOrHindi) {
+    chosenVoice = pickBestOfflineNepaliVoice(voices, gender);
   }
+
   const lockedUri = lockedFallbackVoiceURI[gender];
   if (!chosenVoice && lockedUri) {
     chosenVoice = voices.find((v) => v.voiceURI === lockedUri);
@@ -379,26 +429,37 @@ async function speakFallback(
     }
   }
 
-  return new Promise<void>((resolve) => {
-    let done = false;
-    const finish = () => {
-      if (done) return;
-      done = true;
-      resolve();
-    };
-    const utter = new SpeechSynthesisUtterance(spoken);
-    if (chosenVoice) {
-      utter.voice = chosenVoice;
-      utter.lang = chosenVoice.lang;
-    } else {
-      utter.lang = langHint;
+  const clauses = splitSpeechClauses(spoken);
+  const items = clauses.length > 0 ? clauses : [{ text: spoken, pauseAfterMs: 0 }];
+  const resolvedLang = chosenVoice?.lang || (isNepaliOrHindi ? 'ne-NP' : langHint);
+
+  for (let idx = 0; idx < items.length; idx++) {
+    const clause = items[idx];
+    await new Promise<void>((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        resolve();
+      };
+      const utter = new SpeechSynthesisUtterance(clause.text);
+      if (chosenVoice) {
+        utter.voice = chosenVoice;
+      }
+      utter.lang = resolvedLang;
+      utter.pitch = gender === 'male' ? 0.94 : idx === 0 ? 1.04 : 1.01;
+      utter.rate = isNepaliOrHindi ? 0.92 : 0.98;
+      utter.volume = 1;
+      utter.onend = finish;
+      utter.onerror = finish;
+      if (window.speechSynthesis.paused) {
+        window.speechSynthesis.resume();
+      }
+      window.speechSynthesis.speak(utter);
+      window.setTimeout(finish, 12000);
+    });
+    if (clause.pauseAfterMs > 0) {
+      await new Promise((r) => window.setTimeout(r, clause.pauseAfterMs));
     }
-    utter.pitch = gender === 'male' ? 0.94 : 1.03;
-    utter.rate = 0.99;
-    utter.volume = 1;
-    utter.onend = finish;
-    utter.onerror = finish;
-    window.speechSynthesis.speak(utter);
-    window.setTimeout(finish, 15000);
-  });
+  }
 }

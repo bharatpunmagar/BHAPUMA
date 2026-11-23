@@ -10,16 +10,26 @@ import {
   downsampleFloat32To16kPcm,
   encode16kPcmToWavBytes,
   enforceHonorificNepali,
+  ensureWavAudioDataUrl,
   evaluateSheetFormula,
   generateDDLFromTables,
   getActivationCuePhrase,
   getMediaMicConstraints,
+  isValidOrbImageUrl,
+  adaptGenerateConfigForModel,
+  getTextModelCandidates,
+  mapPrebuiltTtsVoiceName,
+  OFFICIAL_APK_LOGO_URL,
+  OFFICIAL_CROWN_LOGO_URL,
   parseBackupBundle,
   parseSmartLockCommand,
   pcm24kToWavBytes,
   pickBestFemaleVoiceIndex,
+  PRIMARY_GEMINI_TEXT_MODEL,
+  resolveHomeOrbVisual,
   sanitizeTextForSpeech,
   shouldStayInVoiceMode,
+  supportsGeminiThinkingLevel,
   uint8ToBase64,
 } from './studioLogic';
 
@@ -154,7 +164,7 @@ test('parseSmartLockCommand parses unlock, lock, pin, and timer commands', () =>
   assert.equal(timer.seconds, 120);
 });
 
-test('computeEdgeLightingFrame generates dynamic evolving hues, dual-comet angles, and boosts intensity when thinking', () => {
+test('computeEdgeLightingFrame generates rich iPhone Pro Max Siri spectrum hues, dual-comet angles, and bold thinking surge', () => {
   const idleFrame1 = computeEdgeLightingFrame(1000, false);
   const idleFrame2 = computeEdgeLightingFrame(5000, false);
   const thinkingFrame = computeEdgeLightingFrame(5000, true);
@@ -162,6 +172,8 @@ test('computeEdgeLightingFrame generates dynamic evolving hues, dual-comet angle
   assert.notDeepEqual(idleFrame1.hues, idleFrame2.hues);
   assert.notEqual(idleFrame1.counterAngleDeg, idleFrame2.counterAngleDeg);
   assert.notEqual(idleFrame1.cometAngleDeg, idleFrame2.cometAngleDeg);
+  assert.ok(idleFrame2.borderThicknessPx >= 4.5);
+  assert.ok(idleFrame2.bloomBlurPx >= 18);
   assert.ok(thinkingFrame.borderThicknessPx > idleFrame2.borderThicknessPx);
   assert.ok(thinkingFrame.glowOpacity > idleFrame2.glowOpacity);
   assert.ok(thinkingFrame.bloomBlurPx > idleFrame2.bloomBlurPx);
@@ -242,4 +254,73 @@ test('buildGithubApkUrls parses owner/repo or full GitHub URL cleanly', () => {
   assert.equal(buildGithubApkUrls('invalid repo'), null);
 });
 
+test('resolveHomeOrbVisual supports Siri wave default, APK logo, crown logo, gallery photo, and safe fallback', () => {
+  assert.deepEqual(resolveHomeOrbVisual('siri'), {
+    mode: 'siri',
+    imageUrl: null,
+    label: 'iPhone Siri Wave Orb',
+  });
+  assert.equal(resolveHomeOrbVisual('apk-logo').imageUrl, OFFICIAL_APK_LOGO_URL);
+  assert.equal(resolveHomeOrbVisual('official-logo').imageUrl, OFFICIAL_CROWN_LOGO_URL);
+
+  const sampleImg = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/';
+  assert.equal(isValidOrbImageUrl(sampleImg), true);
+  assert.equal(isValidOrbImageUrl('javascript:alert(1)'), false);
+
+  assert.deepEqual(resolveHomeOrbVisual('gallery', sampleImg), {
+    mode: 'image',
+    imageUrl: sampleImg,
+    label: 'Custom Gallery Photo',
+  });
+  // Invalid or missing gallery URL safely falls back to animated Siri orb
+  assert.equal(resolveHomeOrbVisual('gallery', 'javascript:alert(1)').mode, 'siri');
+  assert.equal(resolveHomeOrbVisual('gallery', '').mode, 'siri');
+});
+
+test('mapPrebuiltTtsVoiceName normalizes UI voices to supported Gemini 3.8 TTS voices and ensures WAV output', () => {
+  assert.equal(mapPrebuiltTtsVoiceName('Aoede'), 'Kore');
+  assert.equal(mapPrebuiltTtsVoiceName('Leda'), 'Kore');
+  assert.equal(mapPrebuiltTtsVoiceName('Kore'), 'Kore');
+  assert.equal(mapPrebuiltTtsVoiceName('Zephyr'), 'Zephyr');
+  assert.equal(mapPrebuiltTtsVoiceName('Puck'), 'Puck');
+  assert.equal(mapPrebuiltTtsVoiceName('Fenrir'), 'Fenrir');
+  assert.equal(mapPrebuiltTtsVoiceName('Charon'), 'Charon');
+  assert.equal(mapPrebuiltTtsVoiceName(undefined), 'Kore');
+
+  // Raw 24kHz PCM gets wrapped with a 44-byte RIFF/WAVE header
+  const rawPcm = uint8ToBase64(new Uint8Array([1, 2, 3, 4]));
+  const wrapped = ensureWavAudioDataUrl(rawPcm, 'audio/pcm;rate=24000');
+  assert.ok(wrapped.startsWith('data:audio/wav;base64,'));
+  const decoded = atob(wrapped.split(',')[1]);
+  assert.equal(decoded.slice(0, 4), 'RIFF');
+  assert.equal(decoded.slice(8, 12), 'WAVE');
+
+  // Existing RIFF WAV bytes are preserved without double-wrapping
+  const preWrappedWav = ensureWavAudioDataUrl(wrapped.split(',')[1], 'audio/wav');
+  assert.equal(preWrappedWav, wrapped);
+});
+
+test('Gemini 2.5 Flash primary model routing strips thinkingConfig and falls back cleanly on cooldown', () => {
+  assert.equal(PRIMARY_GEMINI_TEXT_MODEL, 'gemini-2.5-flash');
+  assert.equal(supportsGeminiThinkingLevel('gemini-2.5-flash'), false);
+  assert.equal(supportsGeminiThinkingLevel('gemini-4-hydrogen'), true);
+  assert.equal(supportsGeminiThinkingLevel('gemini-3.1-flash-lite'), true);
+
+  const normalCandidates = getTextModelCandidates(false, 20000);
+  assert.equal(normalCandidates[0].id, 'gemini-2.5-flash');
+
+  const cooldownCandidates = getTextModelCandidates(true, 18000);
+  assert.equal(cooldownCandidates[0].id, 'gemini-3.1-flash-lite');
+
+  const rawConfig = {
+    systemInstruction: 'Stay concise',
+    thinkingConfig: { thinkingLevel: 'LOW' },
+  };
+  const flashConfig = adaptGenerateConfigForModel('gemini-2.5-flash', rawConfig);
+  assert.equal('thinkingConfig' in flashConfig, false);
+  assert.equal(flashConfig.systemInstruction, 'Stay concise');
+
+  const gen4Config = adaptGenerateConfigForModel('gemini-4-hydrogen', rawConfig);
+  assert.equal('thinkingConfig' in gen4Config, true);
+});
 

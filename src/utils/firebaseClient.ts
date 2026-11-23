@@ -19,11 +19,12 @@ import {
   type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { BOOTSTRAP_ADMIN_EMAIL } from './licenseLogic';
+import { isSingleSuperAdmin } from './licenseLogic';
 import type {
   ActivationHistoryEntry,
   BrandingConfig,
   LicenseRecord,
+  PaymentSettingsConfig,
   PaymentVerificationRequest,
   PremiumFeaturesConfig,
   SubscriptionPlan,
@@ -142,8 +143,7 @@ export async function getFreshIdToken(forceRefresh = false): Promise<string | nu
 }
 
 export function isVerifiedBootstrapAdmin(user: User | null): boolean {
-  if (!user) return false;
-  return Boolean(user.emailVerified && user.email?.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase());
+  return isSingleSuperAdmin(user);
 }
 
 export async function syncUserProfileToFirestore(
@@ -261,6 +261,30 @@ export async function mirrorAdminBrandingToFirestore(branding: BrandingConfig): 
   }
 }
 
+export async function mirrorAdminPaymentSettingsToFirestore(
+  settings: PaymentSettingsConfig
+): Promise<void> {
+  if (!db || !auth?.currentUser?.emailVerified) return;
+  const path = 'config/paymentSettings';
+  try {
+    await setDoc(
+      doc(db, 'config', 'paymentSettings'),
+      {
+        qrImageUrl: (settings.qrImageUrl || '').slice(0, 500000),
+        paymentTitle: settings.paymentTitle.slice(0, 80),
+        paymentRecipient: settings.paymentRecipient.slice(0, 100),
+        paymentInstructions: settings.paymentInstructions.slice(0, 320),
+        whatsappNumber: settings.whatsappNumber.slice(0, 20),
+        updatedByEmail: (settings.updatedByEmail || auth.currentUser.email || '').slice(0, 160),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
 export async function mirrorAdminPlanToFirestore(plan: SubscriptionPlan): Promise<void> {
   if (!db || !auth?.currentUser?.emailVerified) return;
   const path = `plans/${plan.id}`;
@@ -301,8 +325,9 @@ export async function mirrorAdminLicenseToFirestore(license: LicenseRecord): Pro
         assignedToName: (license.assignedToName || '').slice(0, 100),
         assignedToPhone: (license.assignedToPhone || '').slice(0, 32),
         ownerUid: (license.ownerUid || '').slice(0, 128),
-        maxDevices: Math.max(1, Number(license.maxDevices) || 1),
-        boundDevicesCount: license.boundDevices.length,
+        ownerEmail: (license.ownerEmail || '').slice(0, 160),
+        maxDevices: 1,
+        boundDevicesCount: Math.min(1, license.boundDevices.length),
         activatedAtIso: (license.activatedAtIso || '').slice(0, 64),
         expiresAtIso: (license.expiresAtIso || '').slice(0, 64),
         createdByUid: license.createdByUid || auth.currentUser.uid,
@@ -322,10 +347,13 @@ export async function mirrorAdminActivationToFirestore(entry: ActivationHistoryE
   try {
     await setDoc(doc(db, 'activations', entry.id), {
       id: entry.id,
-      licenseKey: entry.licenseKey,
+      licenseKey: entry.licenseKey.slice(0, 64),
       deviceHash: (entry.deviceHash || '').slice(0, 128),
       customerName: (entry.customerName || '').slice(0, 100),
       action: entry.action,
+      detail: (entry.detail || '').slice(0, 280),
+      actorUid: (entry.actorUid || auth.currentUser.uid).slice(0, 128),
+      actorEmail: (entry.actorEmail || auth.currentUser.email || '').slice(0, 160),
       createdAt: serverTimestamp(),
     });
   } catch (error) {

@@ -92,13 +92,13 @@ jobs:
           mkdir -p ../release-artifacts
           RELEASE_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
           DEBUG_APK=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
-          cp "$RELEASE_APK" ../release-artifacts/ROSHNI-BHAPUMA-v5.2.56.apk
-          cp "$DEBUG_APK" ../release-artifacts/ROSHNI-BHAPUMA-v5.2.56-debug.apk
+          cp "$RELEASE_APK" ../release-artifacts/BHAPUMA-v5.2.56.apk
+          cp "$DEBUG_APK" ../release-artifacts/BHAPUMA-v5.2.56-debug.apk
 
       - name: Upload APK build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ROSHNI-Android-APKs
+          name: BHAPUMA-Android-APKs
           path: release-artifacts/*.apk
 
       - name: Determine Release Tag
@@ -114,16 +114,16 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: "ROSHNI ${{ steps.meta.outputs.tag }} — BHAPUMA Android APK"
+          name: "BHAPUMA ${{ steps.meta.outputs.tag }} — Android APK"
           body: |
-            ### ROSHNI AI Assistant Android Release (${{ steps.meta.outputs.tag }})
+            ### BHAPUMA Android Release (${{ steps.meta.outputs.tag }})
             Created by **BHARAT PUN MAGAR** · Brand: **BHAPUMA**
 
-            - **ROSHNI-BHAPUMA-v5.2.56.apk** — Signed Release APK ready to install on Android
-            - **ROSHNI-BHAPUMA-v5.2.56-debug.apk** — Debug build
+            - **BHAPUMA-v5.2.56.apk** — Signed Release APK ready to install on Android
+            - **BHAPUMA-v5.2.56-debug.apk** — Debug build
             - **Media Audio Mode (`STREAM_MUSIC`)** enforced natively alongside Web Audio VAD
           files: |
-            release-artifacts/ROSHNI-BHAPUMA-v5.2.56.apk
-            release-artifacts/ROSHNI-BHAPUMA-v5.2.56-debug.apk
+            release-artifacts/BHAPUMA-v5.2.56.apk
+            release-artifacts/BHAPUMA-v5.2.56-debug.apk
           draft: false
           prerelease: false

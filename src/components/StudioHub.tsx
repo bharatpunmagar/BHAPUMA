@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ArrowRight, ChevronDown, ChevronRight, Lock, Mic, Search, Sparkles, Unlock } from 'lucide-react';
 import { STUDIOS_CATALOG } from '../data/presets';
-import { formatNprPrice } from '../utils/licenseLogic';
 import type { StudioId, StudioMeta } from '../types/roshni';
 
 const CATEGORIES: Array<'All' | StudioMeta['category']> = [
@@ -15,13 +14,11 @@ const CATEGORIES: Array<'All' | StudioMeta['category']> = [
 
 export function StudioHub({
   hasPremiumFeaturesAccess = false,
-  premiumPriceNpr = null,
   onOpenStudio,
   onRunVoiceCommand,
   onUnlockPremium,
 }: {
   hasPremiumFeaturesAccess?: boolean;
-  premiumPriceNpr?: number | null;
   onOpenStudio: (id: StudioId) => void;
   onRunVoiceCommand: (cmd: string) => void;
   onUnlockPremium?: () => void;
@@ -88,15 +85,10 @@ export function StudioHub({
               </div>
               <div className="space-y-1 min-w-0">
                 <h2 className="text-xs font-extrabold text-slate-900 dark:text-white">
-                  18 Premium Features Package Required
+                  Subscription Plan or License Key Required
                 </h2>
                 <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
-                  All 18 Creation Studios are sold separately from AI Subscription plans. Purchase and verify the 18 Premium Features package to unlock them.
-                </p>
-                <p className="text-[11px] font-bold text-blue-700 dark:text-sky-300">
-                  {typeof premiumPriceNpr === 'number' && premiumPriceNpr > 0
-                    ? `Package Price: ${formatNprPrice(premiumPriceNpr)}`
-                    : 'Package Price: Not yet configured by Admin'}
+                  Every Subscription Plan (NPR 111–9,631) and License Key unlocks all 18+ Creation Studios automatically — no separate package purchase required.
                 </p>
               </div>
             </div>
@@ -108,7 +100,7 @@ export function StudioHub({
                 className="neu-btn-blue w-full py-2.5 rounded-2xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Unlock className="w-3.5 h-3.5" />
-                Go to Separate 18 Features Purchase
+                Unlock with Any Subscription or License Key
               </button>
             )}
           </div>
@@ -224,7 +216,7 @@ export function StudioHub({
                       className="neu-pill w-full py-2.5 rounded-2xl text-xs font-semibold text-amber-700 dark:text-amber-300 flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <Lock className="w-3.5 h-3.5" />
-                      Locked · Separate 18 Features Package
+                      Locked · Included in Any Subscription
                     </button>
                   )}
                 </div>

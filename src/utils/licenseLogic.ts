@@ -3,6 +3,7 @@ import type {
   BrandingConfig,
   DailyTrialStatus,
   LicenseRecord,
+  PaymentSettingsConfig,
   PaymentVerificationRequest,
   PremiumFeaturesConfig,
   PurchaseType,
@@ -12,9 +13,34 @@ import type {
 
 export const DAILY_FREE_TRIAL_SECONDS = 600; // 10 minutes shared daily Voice + Basic Text
 export const BOOTSTRAP_ADMIN_EMAIL = 'brt.pun.mgr@gmail.com';
+export const SUPER_ADMIN_EMAIL = BOOTSTRAP_ADMIN_EMAIL;
+export const ADMIN_DELEGATION_ENABLED = false as const;
 export const SUPPORT_WHATSAPP_NUMBER = '9779704227689';
 export const LIFETIME_DAILY_FAIR_USE_REQUESTS = 1500;
 export const SUBSCRIPTION_CATALOG_VERSION = 2;
+export const ONE_KEY_ONE_DEVICE_LIMIT = 1 as const;
+export const OFFICIAL_PAYMENT_QR_URL = '/assets/aistudio/20261104_003252_c78fd2ab.jpg';
+
+export function isSingleSuperAdmin(
+  user: { email?: string | null; emailVerified?: boolean | null } | null | undefined
+): boolean {
+  if (!user || user.emailVerified !== true || typeof user.email !== 'string') {
+    return false;
+  }
+  return user.email.trim().toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase();
+}
+
+export function isAdminDelegationAllowed(): boolean {
+  return ADMIN_DELEGATION_ENABLED;
+}
+
+export function canShowSuperAdminPanel(params: {
+  user: { email?: string | null; emailVerified?: boolean | null } | null | undefined;
+  entitlement?: { isAdmin?: boolean; role?: string } | null;
+}): boolean {
+  if (!isSingleSuperAdmin(params.user)) return false;
+  return Boolean(params.entitlement?.isAdmin && params.entitlement?.role === 'super_admin');
+}
 
 export const PREMIUM_FEATURES_PACKAGE_ID = 'premium-18-features' as const;
 
@@ -26,7 +52,7 @@ export const DEFAULT_SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
     durationDays: 30,
     isLifetime: false,
     isActive: true,
-    description: 'AI Assistant Subscription for 30 days (excludes 18 Premium Features).',
+    description: 'Full Access AI Subscription for 30 days (includes all 18+ Creation Studios, Markets, Docs & Terminal).',
     updatedAt: '2026-11-17T00:00:00.000Z',
   },
   {
@@ -36,7 +62,7 @@ export const DEFAULT_SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
     durationDays: 90,
     isLifetime: false,
     isActive: true,
-    description: 'AI Assistant Subscription for 90 days (excludes 18 Premium Features).',
+    description: 'Full Access AI Subscription for 90 days (includes all 18+ Creation Studios, Markets, Docs & Terminal).',
     updatedAt: '2026-11-17T00:00:00.000Z',
   },
   {
@@ -46,7 +72,7 @@ export const DEFAULT_SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
     durationDays: 180,
     isLifetime: false,
     isActive: true,
-    description: 'AI Assistant Subscription for 180 days (excludes 18 Premium Features).',
+    description: 'Full Access AI Subscription for 180 days (includes all 18+ Creation Studios, Markets, Docs & Terminal).',
     updatedAt: '2026-11-17T00:00:00.000Z',
   },
   {
@@ -56,7 +82,7 @@ export const DEFAULT_SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
     durationDays: 270,
     isLifetime: false,
     isActive: true,
-    description: 'AI Assistant Subscription for 270 days (excludes 18 Premium Features).',
+    description: 'Full Access AI Subscription for 270 days (includes all 18+ Creation Studios, Markets, Docs & Terminal).',
     updatedAt: '2026-11-17T00:00:00.000Z',
   },
   {
@@ -66,7 +92,7 @@ export const DEFAULT_SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
     durationDays: 365,
     isLifetime: false,
     isActive: true,
-    description: 'AI Assistant Subscription for 365 days (excludes 18 Premium Features).',
+    description: 'Full Access AI Subscription for 365 days (includes all 18+ Creation Studios, Markets, Docs & Terminal).',
     updatedAt: '2026-11-17T00:00:00.000Z',
   },
   {
@@ -76,7 +102,7 @@ export const DEFAULT_SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
     durationDays: 0,
     isLifetime: true,
     isActive: true,
-    description: 'Lifetime AI Assistant Subscription (never expires · excludes 18 Premium Features).',
+    description: 'Lifetime Full Access AI Subscription (never expires · includes all 18+ Creation Studios).',
     updatedAt: '2026-11-17T00:00:00.000Z',
   },
 ];
@@ -358,17 +384,88 @@ export function computeAdminRevenue(
   };
 }
 
+export const DEFAULT_APP_LOGO_URL =
+  '/assets/aistudio/file_0000000021e082118a132b68ad36aef7_8dcab798.png';
+
 export const DEFAULT_BRANDING: BrandingConfig = {
   assistantName: 'ROSHNI',
   brandTagline: 'by BHARAT PUN MAGAR',
   profileName: 'BHAPUMA',
   welcomeMessage: 'Good morning,',
-  logoUrl: '',
+  logoUrl: DEFAULT_APP_LOGO_URL,
   primaryColor: '#2f80ed',
   accentColor: '#62b0ff',
   footerText: 'v5.2.56 · BHARAT PUN MAGAR · BHAPUMA',
   updatedAt: '2026-11-15T00:00:00.000Z',
 };
+
+export const DEFAULT_PAYMENT_SETTINGS: PaymentSettingsConfig = {
+  qrImageUrl: OFFICIAL_PAYMENT_QR_URL,
+  paymentTitle: 'Official BHAPUMA Payment QR',
+  paymentRecipient: 'BHARAT PUN MAGAR (BHAPUMA)',
+  paymentInstructions:
+    'Scan this official QR code with eSewa, Khalti, Fonepay, or any banking app. Submit your Transaction ID below and send payment proof on WhatsApp (+977 9704227689).',
+  whatsappNumber: SUPPORT_WHATSAPP_NUMBER,
+  updatedAt: '2026-11-18T00:00:00.000Z',
+  updatedByEmail: SUPER_ADMIN_EMAIL,
+};
+
+export function validatePaymentSettingsUpdate(
+  input: Partial<PaymentSettingsConfig>,
+  existing: PaymentSettingsConfig
+): { ok: true; settings: PaymentSettingsConfig } | { ok: false; error: string } {
+  const rawQr = typeof input.qrImageUrl === 'string' ? input.qrImageUrl.trim() : existing.qrImageUrl;
+  if (!rawQr) {
+    return { ok: false, error: 'Payment QR image cannot be empty.' };
+  }
+  const isSafeQr =
+    rawQr.startsWith('/assets/') ||
+    /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(rawQr) ||
+    /^https:\/\/[^\s<>"]+$/.test(rawQr);
+  if (!isSafeQr || rawQr.length > 500000) {
+    return {
+      ok: false,
+      error: 'Invalid Payment QR format or image too large (max 500KB).',
+    };
+  }
+
+  const paymentTitle =
+    typeof input.paymentTitle === 'string'
+      ? input.paymentTitle.trim().slice(0, 80)
+      : existing.paymentTitle;
+  const paymentRecipient =
+    typeof input.paymentRecipient === 'string'
+      ? input.paymentRecipient.trim().slice(0, 100)
+      : existing.paymentRecipient;
+  const paymentInstructions =
+    typeof input.paymentInstructions === 'string'
+      ? input.paymentInstructions.trim().slice(0, 320)
+      : existing.paymentInstructions;
+  const whatsappNumber =
+    typeof input.whatsappNumber === 'string'
+      ? input.whatsappNumber.replace(/[^0-9]/g, '').slice(0, 20)
+      : existing.whatsappNumber;
+
+  if (!paymentTitle || !paymentRecipient || !whatsappNumber) {
+    return {
+      ok: false,
+      error: 'Payment Title, Recipient, and WhatsApp Number are required.',
+    };
+  }
+
+  return {
+    ok: true,
+    settings: {
+      qrImageUrl: rawQr,
+      paymentTitle,
+      paymentRecipient,
+      paymentInstructions: paymentInstructions || DEFAULT_PAYMENT_SETTINGS.paymentInstructions,
+      whatsappNumber,
+      updatedAt: new Date().toISOString(),
+      updatedByEmail: SUPER_ADMIN_EMAIL,
+    },
+  };
+}
 
 const KEY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -445,7 +542,13 @@ export function computeExpiryIso(
 
 export interface LicenseEvaluationResult {
   valid: boolean;
-  reason: 'ok' | 'revoked' | 'expired' | 'device_limit_reached' | 'not_activated';
+  reason:
+    | 'ok'
+    | 'revoked'
+    | 'expired'
+    | 'device_limit_reached'
+    | 'account_mismatch'
+    | 'not_activated';
   message: string;
 }
 
@@ -453,15 +556,16 @@ export function evaluateLicenseForDevice(
   license: Pick<
     LicenseRecord,
     'status' | 'isLifetime' | 'expiresAtIso' | 'maxDevices' | 'boundDevices'
-  >,
+  > & { ownerUid?: string },
   deviceHash: string,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  accountUid = ''
 ): LicenseEvaluationResult {
   if (license.status === 'revoked') {
     return {
       valid: false,
       reason: 'revoked',
-      message: 'This license key has been deactivated by Admin.',
+      message: 'This license key has been revoked by Super Admin.',
     };
   }
 
@@ -484,13 +588,34 @@ export function evaluateLicenseForDevice(
     }
   }
 
+  const normalizedOwnerUid = (license.ownerUid || '').trim();
+  const normalizedCallerUid = accountUid.trim();
+  if (normalizedOwnerUid && normalizedCallerUid && normalizedOwnerUid !== normalizedCallerUid) {
+    return {
+      valid: false,
+      reason: 'account_mismatch',
+      message:
+        'One Key = One Account: This license key is permanently bound to another Google account and cannot be shared or transferred. Only Super Admin can reassign it.',
+    };
+  }
+
   const alreadyBound = license.boundDevices.some((d) => d.deviceHash === deviceHash);
-  const maxDevices = Math.max(1, Number(license.maxDevices) || 1);
-  if (!alreadyBound && license.boundDevices.length >= maxDevices) {
+  // Strict policy: One Key = One Device permanently (never allow > 1 bound device)
+  if (!alreadyBound && license.boundDevices.length >= ONE_KEY_ONE_DEVICE_LIMIT) {
     return {
       valid: false,
       reason: 'device_limit_reached',
-      message: `This license key is already bound to ${license.boundDevices.length}/${maxDevices} device(s). Contact Admin to reset device binding.`,
+      message:
+        'One Key = One Device: This license key is already permanently bound to another device and cannot be shared or transferred. Only Super Admin can reset device binding.',
+    };
+  }
+
+  if (!alreadyBound && normalizedOwnerUid && !normalizedCallerUid) {
+    return {
+      valid: false,
+      reason: 'account_mismatch',
+      message:
+        'One Key = One Account: This key is bound to a verified account. Sign in with the original account to use it, or contact Super Admin.',
     };
   }
 
@@ -536,7 +661,7 @@ export function buildWhatsAppPaymentUrl(params: {
   if (params.requestId) {
     lines.push(`Request ID: ${params.requestId}`);
   }
-  lines.push('Please verify my payment screenshot.');
+  lines.push('Please verify my payment proof sent here on WhatsApp.');
   return `https://wa.me/${SUPPORT_WHATSAPP_NUMBER}?text=${encodeURIComponent(lines.join('\n'))}`;
 }
 
@@ -569,4 +694,26 @@ export function hasLicenseKeyFullUnlock(params: {
     return true;
   }
   return false;
+}
+
+export function hasAllFeaturesAccess(params: {
+  license: Pick<LicenseRecord, 'status' | 'isLifetime' | 'expiresAtIso'> | null | undefined;
+  subscription: Pick<UserSubscriptionRecord, 'status' | 'isLifetime' | 'expiresAtIso'> | null | undefined;
+  legacyPremiumAccess?: boolean;
+  nowMs?: number;
+}): boolean {
+  const now = params.nowMs ?? Date.now();
+  const activeLic = Boolean(
+    params.license &&
+      params.license.status === 'active' &&
+      (params.license.isLifetime ||
+        !params.license.expiresAtIso ||
+        now <= Date.parse(params.license.expiresAtIso))
+  );
+  const activeSub = Boolean(
+    params.subscription &&
+      params.subscription.status === 'active' &&
+      !isSubscriptionExpired(params.subscription, now)
+  );
+  return activeLic || activeSub || Boolean(params.legacyPremiumAccess);
 }

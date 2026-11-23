@@ -1,4 +1,4 @@
-import type { AssistantRunState, CoreViewId, DbTable, MemoryItem, RoshniRule, SavedCreation, StudioId } from '../types/roshni';
+import type { AssistantRunState, CoreViewId, DbTable, HomeOrbMode, MemoryItem, RoshniRule, SavedCreation, StudioId } from '../types/roshni';
 
 export interface MobileControlCommand {
   type:
@@ -419,48 +419,48 @@ export interface EdgeLightingFrame {
 }
 
 /**
- * Generates the latest Google Gemini Live / Edge Overlay multi-layer liquid aurora frame:
- * - Primary liquid aurora rotation (Electric Blue -> Cyan -> Aqua Mint -> Iris Violet -> Rose -> Gold Spark)
- * - Counter-rotating chromatic bloom & fast dual specular comet sweeps
- * - Breathing edge glow depth that intensifies dynamically when thinking or speaking
+ * Generates the latest iPhone Pro Max / Apple Intelligence Siri full-perimeter edge lighting frame:
+ * - Signature Siri multi-spectrum palette: Magenta Rose -> Iris Violet -> Electric Blue -> Siri Cyan -> Fuchsia -> Coral Amber
+ * - Deep inward OLED bezel bleed (bloomBlurPx 22-32px) & bold luminous edge rim (4.6-7.2px)
+ * - Dual counter-flowing liquid ribbons + specular corner/edge sweeps that surge when thinking or speaking
  */
 export function computeEdgeLightingFrame(timeMs: number, isThinking: boolean): EdgeLightingFrame {
-  const speed = isThinking ? 0.19 : 0.085;
-  const counterSpeed = isThinking ? 0.26 : 0.11;
-  const cometSpeed = isThinking ? 0.36 : 0.15;
+  const speed = isThinking ? 0.21 : 0.095;
+  const counterSpeed = isThinking ? 0.29 : 0.13;
+  const cometSpeed = isThinking ? 0.38 : 0.17;
 
   const angleDeg = (timeMs * speed) % 360;
   const counterAngleDeg = (360 - ((timeMs * counterSpeed) % 360)) % 360;
-  const cometAngleDeg = (timeMs * cometSpeed + 42) % 360;
+  const cometAngleDeg = (timeMs * cometSpeed + 36) % 360;
 
-  const wave = Math.sin(timeMs * (isThinking ? 0.009 : 0.0038));
-  const drift = Math.cos(timeMs * (isThinking ? 0.0065 : 0.0026));
-  const flare = 0.5 + 0.5 * Math.sin(timeMs * (isThinking ? 0.011 : 0.0044) + 1.1);
+  const wave = Math.sin(timeMs * (isThinking ? 0.0085 : 0.0036));
+  const drift = Math.cos(timeMs * (isThinking ? 0.0062 : 0.0028));
+  const flare = 0.5 + 0.5 * Math.sin(timeMs * (isThinking ? 0.011 : 0.0046) + 0.9);
 
-  // Latest Gemini Intelligence aurora palette with organic golden-ratio wave drift
+  // Latest iPhone Pro Max Apple Intelligence Siri spectrum with organic fluid wave drift
   const hues: [number, number, number, number, number, number] = [
-    Math.round(215 + wave * 10),  // Gemini Electric Blue
-    Math.round(190 + drift * 9),  // Luminous Cyan
-    Math.round(160 + wave * 8),   // Aqua Mint Shimmer
-    Math.round(256 + drift * 12), // Gemini Iris-Violet
-    Math.round(326 - wave * 12),  // Sparkle Rose-Coral
-    Math.round(42 + drift * 8),   // Warm Gemini Gold Spark
+    Math.round(334 + wave * 10),  // Siri Magenta-Pink
+    Math.round(278 + drift * 11), // Apple Intelligence Violet
+    Math.round(220 + wave * 10),  // Luminous Ultramarine Blue
+    Math.round(194 + drift * 9),  // Siri Electric Cyan
+    Math.round(306 - wave * 10),  // Iridescent Orchid
+    Math.round(18 + drift * 8),   // Warm Siri Coral-Amber
   ];
 
-  const baseBlur = isThinking ? 18 : 13;
-  const bloomBlurPx = Math.round((baseBlur + wave * 2.2) * 10) / 10;
+  const baseBlur = isThinking ? 31 : 22;
+  const bloomBlurPx = Math.round((baseBlur + wave * 2.8) * 10) / 10;
 
   return {
     angleDeg: Math.round(angleDeg * 10) / 10,
     counterAngleDeg: Math.round(counterAngleDeg * 10) / 10,
     cometAngleDeg: Math.round(cometAngleDeg * 10) / 10,
     hues,
-    glowOpacity: isThinking ? 0.94 + wave * 0.05 : 0.82 + wave * 0.07,
-    borderThicknessPx: isThinking ? 4.2 : 2.6,
+    glowOpacity: Math.round((isThinking ? 0.96 + wave * 0.04 : 0.90 + wave * 0.05) * 100) / 100,
+    borderThicknessPx: isThinking ? 7.2 : 4.8,
     bloomBlurPx,
-    flareStrength: Math.round((isThinking ? 0.72 + flare * 0.28 : 0.45 + flare * 0.25) * 100) / 100,
-    saturation: isThinking ? 98 : 94,
-    lightness: isThinking ? 65 : 61,
+    flareStrength: Math.round((isThinking ? 0.8 + flare * 0.2 : 0.58 + flare * 0.24) * 100) / 100,
+    saturation: isThinking ? 100 : 96,
+    lightness: isThinking ? 64 : 59,
   };
 }
 
@@ -763,3 +763,140 @@ export function buildGithubApkUrls(repoInput: string): {
   };
 }
 
+export const OFFICIAL_APK_LOGO_URL =
+  '/assets/aistudio/file_00000000f4448211968ddbb824714066_13770536.png';
+
+export const OFFICIAL_CROWN_LOGO_URL =
+  '/assets/aistudio/file_0000000021e082118a132b68ad36aef7_8dcab798.png';
+
+export function isValidOrbImageUrl(url?: string | null): boolean {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.length > 1_200_000) return false;
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(trimmed)) {
+    return true;
+  }
+  if (/^\/(assets\/|pwa-|apple-touch-icon)/.test(trimmed) && !/[<>"'\s]/.test(trimmed)) {
+    return true;
+  }
+  return false;
+}
+
+export function resolveHomeOrbVisual(
+  mode?: HomeOrbMode,
+  customImageUrl?: string | null
+): {
+  mode: 'siri' | 'image';
+  imageUrl: string | null;
+  label: string;
+} {
+  if (mode === 'apk-logo') {
+    return {
+      mode: 'image',
+      imageUrl: OFFICIAL_APK_LOGO_URL,
+      label: 'BHAPUMA Flag APK Logo',
+    };
+  }
+  if (mode === 'official-logo') {
+    return {
+      mode: 'image',
+      imageUrl: OFFICIAL_CROWN_LOGO_URL,
+      label: 'BHAPUMA Crown Logo',
+    };
+  }
+  if (mode === 'gallery' && isValidOrbImageUrl(customImageUrl)) {
+    return {
+      mode: 'image',
+      imageUrl: customImageUrl!.trim(),
+      label: 'Custom Gallery Photo',
+    };
+  }
+  return {
+    mode: 'siri',
+    imageUrl: null,
+    label: 'iPhone Siri Wave Orb',
+  };
+}
+
+export type GeminiSupportedTtsVoice = 'Kore' | 'Zephyr' | 'Puck' | 'Fenrir' | 'Charon';
+
+/**
+ * Gemini 3.8 TTS & Live Audio models only accept Kore, Zephyr, Puck, Fenrir, and Charon.
+ * Normalize UI voice aliases (Aoede, Leda) onto valid prebuilt female voices instead of failing.
+ */
+export function mapPrebuiltTtsVoiceName(requested?: string): GeminiSupportedTtsVoice {
+  const normalized = (requested || '').trim().toLowerCase();
+  if (normalized === 'zephyr') return 'Zephyr';
+  if (normalized === 'puck') return 'Puck';
+  if (normalized === 'fenrir') return 'Fenrir';
+  if (normalized === 'charon') return 'Charon';
+  return 'Kore';
+}
+
+export function ensureWavAudioDataUrl(base64Data: string, mimeType?: string): string {
+  const cleanB64 = base64Data.trim();
+  const mime = (mimeType || '').toLowerCase();
+  try {
+    const binary = atob(cleanB64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    const isRiffWav =
+      bytes.length >= 4 &&
+      bytes[0] === 0x52 &&
+      bytes[1] === 0x49 &&
+      bytes[2] === 0x46 &&
+      bytes[3] === 0x46;
+    if (isRiffWav) {
+      return `data:audio/wav;base64,${cleanB64}`;
+    }
+    if (mime && !/pcm|l16|wav/i.test(mime)) {
+      return `data:${mime};base64,${cleanB64}`;
+    }
+    const wavBytes = pcm24kToWavBytes([bytes]);
+    return `data:audio/wav;base64,${uint8ToBase64(wavBytes)}`;
+  } catch {
+    return `data:audio/wav;base64,${cleanB64}`;
+  }
+}
+
+export const PRIMARY_GEMINI_TEXT_MODEL = 'gemini-2.5-flash' as const;
+
+export type GeminiTextModelId = 'gemini-2.5-flash' | 'gemini-3.1-flash-lite' | 'gemini-4-hydrogen';
+
+export function supportsGeminiThinkingLevel(modelId: string): boolean {
+  return /^gemini-(?:3|4)/i.test(modelId.trim());
+}
+
+export function getTextModelCandidates(
+  primaryCooldownActive: boolean,
+  fallbackTimeoutMs = 20000
+): Array<{ id: GeminiTextModelId; ms: number }> {
+  if (primaryCooldownActive) {
+    return [
+      { id: 'gemini-3.1-flash-lite', ms: fallbackTimeoutMs },
+      { id: 'gemini-4-hydrogen', ms: fallbackTimeoutMs },
+    ];
+  }
+  return [
+    { id: PRIMARY_GEMINI_TEXT_MODEL, ms: Math.min(12000, fallbackTimeoutMs) },
+    { id: 'gemini-3.1-flash-lite', ms: fallbackTimeoutMs },
+    { id: 'gemini-4-hydrogen', ms: fallbackTimeoutMs },
+  ];
+}
+
+export function adaptGenerateConfigForModel<T extends Record<string, unknown> | undefined>(
+  modelId: string,
+  config: T
+): T {
+  if (!config || supportsGeminiThinkingLevel(modelId)) {
+    return config;
+  }
+  if (!('thinkingConfig' in config)) {
+    return config;
+  }
+  const rest = { ...config };
+  delete rest.thinkingConfig;
+  return rest as T;
+}

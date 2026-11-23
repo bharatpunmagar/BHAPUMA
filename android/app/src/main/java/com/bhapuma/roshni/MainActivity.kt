@@ -31,10 +31,36 @@ class MainActivity : AppCompatActivity() {
 
   private lateinit var webView: WebView
   private var filePathCallback: ValueCallback<Array<Uri>>? = null
+  private var pendingWebPermissionRequest: PermissionRequest? = null
 
-  private val permissionLauncher =
+  private val companionPermissionLauncher =
     registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-      // Permissions updated; WebView continues smoothly
+      // Non-mic companion permissions recorded once; never nags repeatedly
+    }
+
+  private val onDemandMediaPermissionLauncher =
+    registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+      val req = pendingWebPermissionRequest ?: return@registerForActivityResult
+      pendingWebPermissionRequest = null
+      val grantedResources =
+        req.resources.filter { res ->
+          when (res) {
+            PermissionRequest.RESOURCE_AUDIO_CAPTURE ->
+              results[Manifest.permission.RECORD_AUDIO] == true ||
+                ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+            PermissionRequest.RESOURCE_VIDEO_CAPTURE ->
+              results[Manifest.permission.CAMERA] == true ||
+                ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED
+            else -> true
+          }
+        }
+      if (grantedResources.isNotEmpty()) {
+        req.grant(grantedResources.toTypedArray())
+      } else {
+        req.deny()
+      }
     }
 
   private val filePickerLauncher =
@@ -78,7 +104,7 @@ class MainActivity : AppCompatActivity() {
     settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
     settings.cacheMode =
       if (isNetworkAvailable()) WebSettings.LOAD_DEFAULT else WebSettings.LOAD_CACHE_ELSE_NETWORK
-    settings.userAgentString = "${settings.userAgentString} ROSHNI-BHAPUMA/5.2.56"
+    settings.userAgentString = "${settings.userAgentString} ROSHNI-BHAPUMA/5.3.0"
 
     webView.addJavascriptInterface(BhapumaJsBridge(), "BhapumaNativeBridge")
 
@@ -123,12 +149,12 @@ class MainActivity : AppCompatActivity() {
               <!doctype html>
               <html>
               <body style="margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:sans-serif;background:#e2ebf8;color:#0f172a;padding:24px;text-align:center;">
-                <h2 style="margin-bottom:8px;">ROSHNI — BHAPUMA</h2>
+                <h2 style="margin-bottom:8px;">BHAPUMA</h2>
                 <p style="font-size:14px;color:#475569;max-width:300px;margin-bottom:20px;">
-                  Internet connection check garnuhos. Connect bhaepachhi tala tap garnuhos.
+                  इन्टरनेट जडान छैन। अफलाइन ब्याट्री, समय र सिस्टम भ्वाइस अलर्ट चलिरहेका छन्। अनलाइन भएपछि तल थिच्नुहोस्।
                 </p>
                 <a href="$retryUrl" style="background:#2563eb;color:#fff;padding:12px 24px;border-radius:999px;text-decoration:none;font-weight:bold;">
-                  Retry ROSHNI
+                  पुनः खोल्नुहोस् (Retry BHAPUMA)
                 </a>
               </body>
               </html>
@@ -143,10 +169,37 @@ class MainActivity : AppCompatActivity() {
         override fun onPermissionRequest(request: PermissionRequest?) {
           request ?: return
           runOnUiThread {
-            try {
-              request.grant(request.resources)
-            } catch (_: Exception) {
-              request.deny()
+            val missing = mutableListOf<String>()
+            if (
+              request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE) &&
+                ContextCompat.checkSelfPermission(
+                  this@MainActivity,
+                  Manifest.permission.RECORD_AUDIO
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+              missing.add(Manifest.permission.RECORD_AUDIO)
+            }
+            if (
+              request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE) &&
+                ContextCompat.checkSelfPermission(
+                  this@MainActivity,
+                  Manifest.permission.CAMERA
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+              missing.add(Manifest.permission.CAMERA)
+            }
+
+            if (missing.isEmpty()) {
+              try {
+                request.grant(request.resources)
+              } catch (_: Exception) {
+                request.deny()
+              }
+            } else {
+              // Request Mic / Camera only on demand when explicitly triggered in the WebView
+              pendingWebPermissionRequest?.deny()
+              pendingWebPermissionRequest = request
+              onDemandMediaPermissionLauncher.launch(missing.toTypedArray())
             }
           }
         }
@@ -166,10 +219,11 @@ class MainActivity : AppCompatActivity() {
           this@MainActivity.filePathCallback?.onReceiveValue(null)
           this@MainActivity.filePathCallback = filePathCallback
           return try {
-            val intent = fileChooserParams?.createIntent() ?: Intent(Intent.ACTION_GET_CONTENT).apply {
-              addCategory(Intent.CATEGORY_OPENABLE)
-              type = "*/*"
-            }
+            val intent =
+              fileChooserParams?.createIntent() ?: Intent(Intent.ACTION_GET_CONTENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+              }
             filePickerLauncher.launch(intent)
             true
           } catch (_: Exception) {
@@ -192,7 +246,7 @@ class MainActivity : AppCompatActivity() {
       }
     )
 
-    requestRoshniPermissions()
+    // Only start background companion service if setup is already completed (never nag permissions on launch)
     BhapumaCompanionService.startServiceSafe(this)
     webView.loadUrl(BuildConfig.ROSHNI_APP_URL)
   }
@@ -208,6 +262,38 @@ class MainActivity : AppCompatActivity() {
     }
   }
 
+  /**
+   * Requests essential non-microphone companion permissions ONCE during initial setup.
+   * Microphone permission is NOT requested here because clock, battery & internet alerts do not need it.
+   */
+  private fun requestInitialSetupPermissionsOnce() {
+    val sp = getSharedPreferences("bhapuma_companion_prefs", MODE_PRIVATE)
+    if (sp.getBoolean("initialPermissionsPrompted", false)) {
+      return
+    }
+    sp.edit().putBoolean("initialPermissionsPrompted", true).apply()
+
+    val permissions = mutableListOf<String>()
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      if (
+        ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+          PackageManager.PERMISSION_GRANTED
+      ) {
+        permissions.add(Manifest.permission.POST_NOTIFICATIONS)
+      }
+    }
+
+    if (permissions.isNotEmpty()) {
+      companionPermissionLauncher.launch(permissions.toTypedArray())
+    }
+  }
+
+  private fun isNotificationListenerEnabled(): Boolean {
+    val enabledListeners =
+      Settings.Secure.getString(contentResolver, "enabled_notification_listeners") ?: ""
+    return enabledListeners.contains(packageName)
+  }
+
   inner class BhapumaJsBridge {
     @JavascriptInterface
     fun syncCompanionConfig(jsonConfig: String) {
@@ -216,13 +302,33 @@ class MainActivity : AppCompatActivity() {
     }
 
     @JavascriptInterface
+    fun requestInitialSetupPermissions() {
+      runOnUiThread { requestInitialSetupPermissionsOnce() }
+    }
+
+    @JavascriptInterface
+    fun speakNepali(text: String) {
+      BhapumaCompanionService.speakDirect(this@MainActivity, text, false)
+    }
+
+    @JavascriptInterface
     fun speakEnglish(text: String) {
-      BhapumaCompanionService.speakDirect(this@MainActivity, text)
+      BhapumaCompanionService.speakDirect(this@MainActivity, text, true)
+    }
+
+    @JavascriptInterface
+    fun cacheOfflineVoiceClip(phrase: String, audioDataUrl: String) {
+      BhapumaCompanionService.saveCachedVoiceClip(this@MainActivity, phrase, audioDataUrl)
     }
 
     @JavascriptInterface
     fun startBackgroundCompanion() {
       BhapumaCompanionService.startServiceSafe(this@MainActivity)
+    }
+
+    @JavascriptInterface
+    fun hasNotificationAccess(): Boolean {
+      return isNotificationListenerEnabled()
     }
 
     @JavascriptInterface
@@ -253,27 +359,6 @@ class MainActivity : AppCompatActivity() {
       audioManager.mode = AudioManager.MODE_NORMAL
     } catch (_: Exception) {
       // ignore OEM restrictions
-    }
-  }
-
-  private fun requestRoshniPermissions() {
-    val permissions =
-      mutableListOf(
-        Manifest.permission.RECORD_AUDIO,
-        Manifest.permission.CAMERA,
-        Manifest.permission.ACCESS_FINE_LOCATION,
-        Manifest.permission.ACCESS_COARSE_LOCATION
-      )
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-      permissions.add(Manifest.permission.POST_NOTIFICATIONS)
-    }
-    val needed =
-      permissions.filter {
-        ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
-      }
-
-    if (needed.isNotEmpty()) {
-      permissionLauncher.launch(needed.toTypedArray())
     }
   }
 }

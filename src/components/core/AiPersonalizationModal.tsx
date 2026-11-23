@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Check, Sparkles, User, Volume2 } from 'lucide-react';
+import { Bell, Check, Sparkles, User, Volume2 } from 'lucide-react';
 import type { RoshniSettings } from '../../types/roshni';
 import {
   AI_NAME_SUGGESTIONS,
@@ -14,6 +14,10 @@ import {
   type AiGender,
   type AiVoiceName,
 } from '../../utils/aiPersonalization';
+import {
+  prewarmOfflineNepaliVoiceCache,
+  requestOneTimeSetupPermissions,
+} from '../../utils/deviceCompanion';
 
 interface AiPersonalizationModalProps {
   initialSettings: RoshniSettings;
@@ -57,6 +61,8 @@ export function AiPersonalizationModal({
   const handleSave = (e: FormEvent) => {
     e.preventDefault();
     const finalName = sanitizeAssistantName(assistantName, aiGender);
+    void requestOneTimeSetupPermissions();
+    void prewarmOfflineNepaliVoiceCache(voiceName);
     onComplete({
       aiGender,
       assistantName: finalName,
@@ -218,6 +224,21 @@ export function AiPersonalizationModal({
             ))}
           </select>
         </label>
+
+        <div
+          data-testid="setup-offline-voice-note"
+          className="neu-inset rounded-2xl px-3.5 py-2.5 flex items-start gap-2.5 text-left"
+        >
+          <Bell className="w-4 h-4 text-blue-600 dark:text-sky-400 shrink-0 mt-0.5" />
+          <div className="space-y-0.5">
+            <div className="text-[11px] font-bold text-slate-800 dark:text-slate-100">
+              One-Time Setup · Offline Nepali Voice Alerts (Free)
+            </div>
+            <p className="text-[10px] leading-snug text-slate-600 dark:text-slate-300">
+              Natural Nepali clock, battery &amp; internet voice alerts work offline without microphone access. Notification permission is asked once now (never repeatedly).
+            </p>
+          </div>
+        </div>
 
         <button
           type="submit"

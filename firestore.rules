@@ -20,13 +20,13 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
-    function isBootstrapAdmin() {
+    // Single Owner Super Admin ONLY — additional admins, public admin registration, and delegation are disabled.
+    function isSuperAdmin() {
       return isVerifiedUser() && request.auth.token.email == 'brt.pun.mgr@gmail.com';
     }
 
     function isAdmin() {
-      return isBootstrapAdmin() ||
-        (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+      return isSuperAdmin();
     }
 
     function isValidId(id) {
@@ -42,15 +42,6 @@ service cloud.firestore {
     }
 
     // --- Entity Validation Blueprints (synchronized with firebase-blueprint.json) ---
-    function isValidAdminRecord(data, adminUid) {
-      return data.keys().hasAll(['uid', 'email', 'role', 'createdAt']) &&
-        data.keys().hasOnly(['uid', 'email', 'role', 'createdAt']) &&
-        data.uid is string && data.uid == adminUid && data.uid.size() <= 128 &&
-        data.email is string && data.email.size() >= 5 && data.email.size() <= 160 &&
-        data.role == 'admin' &&
-        data.createdAt is timestamp;
-    }
-
     function isValidUserPublic(data, userId) {
       return data.keys().hasAll(['uid', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly(['uid', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
@@ -109,9 +100,21 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidPaymentSettings(data) {
+      return data.keys().hasAll(['qrImageUrl', 'paymentTitle', 'paymentRecipient', 'paymentInstructions', 'whatsappNumber', 'updatedAt']) &&
+        data.keys().hasOnly(['qrImageUrl', 'paymentTitle', 'paymentRecipient', 'paymentInstructions', 'whatsappNumber', 'updatedByEmail', 'updatedAt']) &&
+        data.qrImageUrl is string && data.qrImageUrl.size() >= 5 && data.qrImageUrl.size() <= 500000 &&
+        data.paymentTitle is string && data.paymentTitle.size() >= 2 && data.paymentTitle.size() <= 80 &&
+        data.paymentRecipient is string && data.paymentRecipient.size() >= 2 && data.paymentRecipient.size() <= 100 &&
+        data.paymentInstructions is string && data.paymentInstructions.size() <= 320 &&
+        data.whatsappNumber is string && data.whatsappNumber.size() >= 6 && data.whatsappNumber.size() <= 20 &&
+        (!('updatedByEmail' in data) || (data.updatedByEmail is string && data.updatedByEmail.size() <= 160)) &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidLicense(data, licenseKey) {
       return data.keys().hasAll(['key', 'planId', 'planName', 'priceNpr', 'durationDays', 'isLifetime', 'status', 'maxDevices', 'boundDevicesCount', 'createdByUid', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['key', 'planId', 'planName', 'priceNpr', 'durationDays', 'isLifetime', 'status', 'assignedToName', 'assignedToPhone', 'ownerUid', 'maxDevices', 'boundDevicesCount', 'activatedAtIso', 'expiresAtIso', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['key', 'planId', 'planName', 'priceNpr', 'durationDays', 'isLifetime', 'status', 'assignedToName', 'assignedToPhone', 'ownerUid', 'ownerEmail', 'maxDevices', 'boundDevicesCount', 'activatedAtIso', 'expiresAtIso', 'createdByUid', 'createdAt', 'updatedAt']) &&
         data.key is string && data.key == licenseKey && data.key.size() >= 8 && data.key.size() <= 64 &&
         isValidId(data.planId) &&
         data.planName is string && data.planName.size() >= 2 && data.planName.size() <= 80 &&
@@ -122,8 +125,10 @@ service cloud.firestore {
         (!('assignedToName' in data) || (data.assignedToName is string && data.assignedToName.size() <= 100)) &&
         (!('assignedToPhone' in data) || (data.assignedToPhone is string && data.assignedToPhone.size() <= 32)) &&
         (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid.size() <= 128)) &&
-        data.maxDevices is number && data.maxDevices >= 1 && data.maxDevices <= 500 &&
-        data.boundDevicesCount is number && data.boundDevicesCount >= 0 && data.boundDevicesCount <= 500 &&
+        (!('ownerEmail' in data) || (data.ownerEmail is string && data.ownerEmail.size() <= 160)) &&
+        // Strictly enforce One Key = One Device
+        data.maxDevices is number && data.maxDevices == 1 &&
+        data.boundDevicesCount is number && data.boundDevicesCount >= 0 && data.boundDevicesCount <= 1 &&
         (!('activatedAtIso' in data) || (data.activatedAtIso is string && data.activatedAtIso.size() <= 64)) &&
         (!('expiresAtIso' in data) || (data.expiresAtIso is string && data.expiresAtIso.size() <= 64)) &&
         data.createdByUid is string && data.createdByUid.size() >= 4 && data.createdByUid.size() <= 128 &&
@@ -165,12 +170,15 @@ service cloud.firestore {
 
     function isValidActivation(data, activationId) {
       return data.keys().hasAll(['id', 'licenseKey', 'action', 'createdAt']) &&
-        data.keys().hasOnly(['id', 'licenseKey', 'deviceHash', 'customerName', 'action', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'licenseKey', 'deviceHash', 'customerName', 'action', 'detail', 'actorUid', 'actorEmail', 'createdAt']) &&
         data.id == activationId && isValidId(data.id) &&
-        isValidId(data.licenseKey) &&
+        data.licenseKey is string && data.licenseKey.size() >= 2 && data.licenseKey.size() <= 64 &&
         (!('deviceHash' in data) || (data.deviceHash is string && data.deviceHash.size() <= 128)) &&
         (!('customerName' in data) || (data.customerName is string && data.customerName.size() <= 100)) &&
-        data.action in ['generated', 'activated', 'device_reset', 'revoked', 'reactivated', 'expiry_updated', 'device_limit_updated', 'subscription_manual', 'premium_granted', 'premium_revoked'] &&
+        data.action in ['generated', 'activated', 'activation_rejected', 'device_reset', 'reassigned', 'revoked', 'reactivated', 'expiry_updated', 'device_limit_updated', 'subscription_manual', 'premium_granted', 'premium_revoked', 'payment_approved', 'payment_rejected', 'plan_updated', 'payment_settings_updated', 'branding_updated'] &&
+        (!('detail' in data) || (data.detail is string && data.detail.size() <= 280)) &&
+        (!('actorUid' in data) || (data.actorUid is string && data.actorUid.size() <= 128)) &&
+        (!('actorEmail' in data) || (data.actorEmail is string && data.actorEmail.size() <= 160)) &&
         data.createdAt is timestamp;
     }
 
@@ -188,23 +196,17 @@ service cloud.firestore {
 
     // --- Collection Rules ---
 
-    // 1. Admins registry
+    // 1. Admins registry (Locked: Single Super Admin only — creation, registration, and delegation disabled)
     match /admins/{adminUid} {
-      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
-      allow list: if isBootstrapAdmin();
-      allow create: if isValidId(adminUid) && isAdmin() && isValidAdminRecord(incoming(), adminUid) &&
-        incoming().createdAt == request.time;
-      allow update: if isValidId(adminUid) && isAdmin() && isValidAdminRecord(incoming(), adminUid) &&
-        incoming().uid == existing().uid &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'role']);
-      allow delete: if isValidId(adminUid) && isBootstrapAdmin();
+      allow get: if isValidId(adminUid) && isSuperAdmin();
+      allow list: if isSuperAdmin();
+      allow create, update, delete: if false;
     }
 
     // 2. Users (Split PII Collection)
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isBootstrapAdmin();
+      allow list: if isSuperAdmin();
       allow create: if isValidId(userId) && isVerifiedUser() && isOwner(userId) &&
         isValidUserPublic(incoming(), userId) &&
         incoming().createdAt == request.time &&
@@ -235,7 +237,7 @@ service cloud.firestore {
     // 3. Subscription Plans (Catalog)
     match /plans/{planId} {
       allow get: if isValidId(planId) && (existing().isActive == true || isAdmin());
-      allow list: if resource.data.isActive == true || isBootstrapAdmin();
+      allow list: if resource.data.isActive == true || isSuperAdmin();
       allow create: if isValidId(planId) && isAdmin() && isValidPlan(incoming(), planId) && incoming().updatedAt == request.time;
       allow update: if isValidId(planId) && isAdmin() && isValidPlan(incoming(), planId) &&
         incoming().id == existing().id &&
@@ -265,10 +267,20 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // 5. Licenses & Master-Gated Bound Devices
+    // 4b. Official Payment QR & Settings Singleton (Super Admin write only)
+    match /config/paymentSettings {
+      allow get: if isSignedIn();
+      allow create: if isSuperAdmin() && isValidPaymentSettings(incoming()) && incoming().updatedAt == request.time;
+      allow update: if isSuperAdmin() && isValidPaymentSettings(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['qrImageUrl', 'paymentTitle', 'paymentRecipient', 'paymentInstructions', 'whatsappNumber', 'updatedByEmail', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // 5. Licenses & Master-Gated Bound Devices (Strict One Key = One Device)
     match /licenses/{licenseKey} {
       allow get: if isValidId(licenseKey) && (isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid));
-      allow list: if isBootstrapAdmin() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+      allow list: if isSuperAdmin() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
       allow create: if isValidId(licenseKey) && isAdmin() && isValidLicense(incoming(), licenseKey) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
@@ -277,14 +289,14 @@ service cloud.firestore {
         incoming().createdByUid == existing().createdByUid &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['planId', 'planName', 'priceNpr', 'durationDays', 'isLifetime', 'status', 'assignedToName', 'assignedToPhone', 'ownerUid', 'maxDevices', 'boundDevicesCount', 'activatedAtIso', 'expiresAtIso', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['planId', 'planName', 'priceNpr', 'durationDays', 'isLifetime', 'status', 'assignedToName', 'assignedToPhone', 'ownerUid', 'ownerEmail', 'maxDevices', 'boundDevicesCount', 'activatedAtIso', 'expiresAtIso', 'updatedAt']);
       allow delete: if isValidId(licenseKey) && isAdmin();
 
       match /devices/{deviceHash} {
         allow get: if isValidId(licenseKey) && isValidId(deviceHash) &&
           exists(/databases/$(database)/documents/licenses/$(licenseKey)) &&
           (isAdmin() || (isSignedIn() && get(/databases/$(database)/documents/licenses/$(licenseKey)).data.ownerUid == request.auth.uid));
-        allow list: if isBootstrapAdmin() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+        allow list: if isSuperAdmin() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
         allow create: if isValidId(licenseKey) && isValidId(deviceHash) && isAdmin() &&
           exists(/databases/$(database)/documents/licenses/$(licenseKey)) &&
           isValidBoundDevice(incoming(), licenseKey, deviceHash) &&
@@ -298,10 +310,10 @@ service cloud.firestore {
       }
     }
 
-    // 6. Payment Verification Requests (Manual Approval Only — Separate Subscription vs 18 Premium Features)
+    // 6. Payment Verification Requests (Manual Approval Only)
     match /payments/{paymentId} {
       allow get: if isValidId(paymentId) && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
-      allow list: if isBootstrapAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow list: if isSuperAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
       allow create: if isValidId(paymentId) && isVerifiedUser() &&
         isValidPayment(incoming(), paymentId) &&
         incoming().uid == request.auth.uid &&
@@ -325,11 +337,11 @@ service cloud.firestore {
       allow delete: if isValidId(paymentId) && isAdmin();
     }
 
-    // 7. Activation History Audit Logs
+    // 7. Immutable Activation & Admin Audit Logs (Append-Only; update/delete unconditionally denied)
     match /activations/{activationId} {
-      allow get: if isValidId(activationId) && isAdmin();
-      allow list: if isBootstrapAdmin();
-      allow create: if isValidId(activationId) && isAdmin() &&
+      allow get: if isValidId(activationId) && isSuperAdmin();
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(activationId) && isSuperAdmin() &&
         isValidActivation(incoming(), activationId) &&
         incoming().createdAt == request.time;
       allow update, delete: if false;
@@ -338,7 +350,7 @@ service cloud.firestore {
     // 8. Daily Usage Telemetry Summaries
     match /usage/{usageId} {
       allow get: if isValidId(usageId) && isAdmin();
-      allow list: if isBootstrapAdmin();
+      allow list: if isSuperAdmin();
       allow create, update: if isValidId(usageId) && isAdmin() &&
         isValidDailyUsage(incoming(), usageId) &&
         incoming().updatedAt == request.time;

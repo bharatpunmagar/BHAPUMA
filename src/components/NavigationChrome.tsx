@@ -11,6 +11,8 @@ import {
   KeyRound,
   Laptop,
   Lock,
+  LogIn,
+  LogOut,
   Menu,
   MessageSquare,
   Mic,
@@ -34,6 +36,10 @@ interface NavigationChromeProps {
   branding?: BrandingConfig;
   assistantNameOverride?: string;
   entitlement?: EntitlementState | null;
+  showSuperAdminMenu?: boolean;
+  userEmail?: string | null;
+  onSignInGoogle?: () => void;
+  onSignOutGoogle?: () => void;
   onNavigate: (view: CoreViewId) => void;
   onToggleAssistant: () => void;
 }
@@ -45,6 +51,10 @@ export function NavigationChrome({
   branding,
   assistantNameOverride,
   entitlement,
+  showSuperAdminMenu = false,
+  userEmail,
+  onSignInGoogle,
+  onSignOutGoogle,
   onNavigate,
   onToggleAssistant,
 }: NavigationChromeProps) {
@@ -53,8 +63,8 @@ export function NavigationChrome({
   const [studiosExpanded, setStudiosExpanded] = useState(false);
   const isRunning = runState !== 'idle';
   const isStudioView = STUDIOS_CATALOG.some((s) => s.id === activeView);
-  const hasPremiumAccess = Boolean(entitlement?.hasPremiumFeaturesAccess);
   const hasSubAccess = Boolean(entitlement?.hasActiveSubscription);
+  const hasPremiumAccess = Boolean(entitlement?.hasPremiumFeaturesAccess || hasSubAccess);
   const assistantName = assistantNameOverride?.trim() || branding?.assistantName || 'ROSHNI';
   const topTitle = activeView === 'scan' ? 'Scanner' : assistantName;
   const brandTagline = branding?.brandTagline || 'by BHARAT PUN MAGAR';
@@ -159,15 +169,15 @@ export function NavigationChrome({
               {/* Brand Header: Dynamic Branding (defaults to ROSHNI / BHARAT PUN MAGAR / BHAPUMA) */}
               <div className="neu-card rounded-3xl p-4 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-11 h-11 rounded-2xl bg-slate-950 flex items-center justify-center shrink-0 shadow-inner overflow-hidden">
-                    {branding?.logoUrl ? (
-                      <img src={branding.logoUrl} alt={assistantName} className="w-full h-full object-cover" />
-                    ) : (
-                      <svg viewBox="0 0 36 36" className="w-7 h-7" aria-hidden="true">
-                        <circle cx="18" cy="18" r="14" fill="none" stroke="#38bdf8" strokeWidth="1.5" strokeDasharray="3 2" />
-                        <circle cx="18" cy="18" r="7" fill="#f59e0b" />
-                      </svg>
-                    )}
+                  <div className="w-11 h-11 rounded-2xl bg-[#030612] flex items-center justify-center shrink-0 shadow-inner overflow-hidden">
+                    <img
+                      src={
+                        branding?.logoUrl ||
+                        '/assets/aistudio/file_0000000021e082118a132b68ad36aef7_8dcab798.png'
+                      }
+                      alt="BHAPUMA"
+                      className="w-full h-full object-cover"
+                    />
                   </div>
                   <div className="min-w-0">
                     <div className="text-base font-extrabold text-slate-900 dark:text-white truncate">
@@ -324,13 +334,15 @@ export function NavigationChrome({
                   testId="drawer-license-btn"
                   onClick={() => navAndClose('license')}
                 />
-                <DrawerItem
-                  icon={ShieldCheck}
-                  label="Admin Dashboard"
-                  active={activeView === 'admin'}
-                  testId="drawer-admin-btn"
-                  onClick={() => navAndClose('admin')}
-                />
+                {showSuperAdminMenu && (
+                  <DrawerItem
+                    icon={ShieldCheck}
+                    label="Super Admin Control Center"
+                    active={activeView === 'admin'}
+                    testId="drawer-admin-btn"
+                    onClick={() => navAndClose('admin')}
+                  />
+                )}
                 <DrawerItem
                   icon={Settings}
                   label="Settings"
@@ -350,6 +362,42 @@ export function NavigationChrome({
                   onClick={() => navAndClose('pc-link')}
                 />
               </div>
+
+              {/* Neutral Google Account Sync (accessible for all users; no admin hint shown) */}
+              {(onSignInGoogle || onSignOutGoogle) && (
+                <div className="pt-1">
+                  {userEmail ? (
+                    <div className="neu-inset rounded-2xl px-3 py-2.5 flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-mono font-semibold text-slate-700 dark:text-slate-200 truncate">
+                        {userEmail}
+                      </span>
+                      {onSignOutGoogle && (
+                        <button
+                          type="button"
+                          onClick={onSignOutGoogle}
+                          data-testid="drawer-google-signout-btn"
+                          className="neu-pill px-2.5 py-1 rounded-xl text-[10px] font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1 shrink-0 cursor-pointer"
+                        >
+                          <LogOut className="w-3 h-3" />
+                          Sign out
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    onSignInGoogle && (
+                      <button
+                        type="button"
+                        onClick={onSignInGoogle}
+                        data-testid="drawer-google-signin-btn"
+                        className="neu-inset w-full rounded-2xl px-3.5 py-2.5 text-xs font-bold text-blue-700 dark:text-sky-300 flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        <LogIn className="w-3.5 h-3.5" />
+                        Sign in with Google
+                      </button>
+                    )
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="pt-4 mt-4 border-t border-slate-400/25 text-[11px] font-mono text-slate-500 dark:text-slate-400 text-center">

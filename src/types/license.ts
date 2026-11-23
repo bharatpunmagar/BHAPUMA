@@ -113,6 +113,16 @@ export interface BrandingConfig {
   updatedAt: string;
 }
 
+export interface PaymentSettingsConfig {
+  qrImageUrl: string;
+  paymentTitle: string;
+  paymentRecipient: string;
+  paymentInstructions: string;
+  whatsappNumber: string;
+  updatedAt: string;
+  updatedByEmail?: string;
+}
+
 export interface BoundDeviceRecord {
   deviceHash: string;
   deviceLabel: string;
@@ -131,6 +141,7 @@ export interface LicenseRecord {
   assignedToName: string;
   assignedToPhone: string;
   ownerUid: string;
+  ownerEmail?: string;
   maxDevices: number;
   boundDevices: BoundDeviceRecord[];
   activatedAtIso: string;
@@ -169,15 +180,27 @@ export interface ActivationHistoryEntry {
   action:
     | 'generated'
     | 'activated'
+    | 'activation_rejected'
     | 'device_reset'
+    | 'reassigned'
     | 'revoked'
     | 'reactivated'
     | 'expiry_updated'
     | 'device_limit_updated'
     | 'subscription_manual'
     | 'premium_granted'
-    | 'premium_revoked';
+    | 'premium_revoked'
+    | 'payment_approved'
+    | 'payment_rejected'
+    | 'plan_updated'
+    | 'payment_settings_updated'
+    | 'branding_updated';
   detail?: string;
+  actorUid?: string;
+  actorEmail?: string;
+  targetType?: 'license' | 'payment' | 'plan' | 'payment_settings' | 'user' | 'branding';
+  accountUid?: string;
+  accountEmail?: string;
   createdAt: string;
 }
 
@@ -230,7 +253,9 @@ export interface EntitlementState {
   plans: SubscriptionPlan[];
   premiumPackage: PremiumFeaturesConfig;
   branding: BrandingConfig;
+  paymentSettings: PaymentSettingsConfig;
   isAdmin: boolean;
+  role?: 'super_admin' | 'user';
 }
 
 export interface AdminRevenueSummary {
@@ -260,4 +285,5 @@ export interface AdminOverviewData {
   premiumPackage: PremiumFeaturesConfig;
   revenue: AdminRevenueSummary;
   branding: BrandingConfig;
+  paymentSettings: PaymentSettingsConfig;
 }

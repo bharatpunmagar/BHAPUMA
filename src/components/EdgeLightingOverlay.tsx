@@ -15,13 +15,11 @@ const BORDER_RING_MASK = {
 };
 
 /**
- * Latest Google Gemini 4-Edge Liquid Aurora Border Lighting.
- * - Multi-layered edge glow:
- *   1) Deep blurred inward OLED aurora veil (bleeds light smoothly into all 4 edges)
- *   2) Counter-rotating chromatic mid halo
- *   3) Crisp 4-edge liquid-glass inner hairline
- *   4) Fast dual specular white-cyan & iris comet sweeps hugging the perimeter
- * - Hugs the 420px phone viewport seamlessly and stays pointer-events-none.
+ * Latest iPhone Pro Max / Apple Intelligence Siri Full-Perimeter Edge Border Effect:
+ * - Rich, thick multi-layer iridescent Siri bezel light (Magenta -> Violet -> Electric Blue -> Cyan -> Orchid -> Coral)
+ * - Deep inward OLED screen-edge plasma bloom so the border effect is lush and unmistakable (never faint)
+ * - Counter-flowing liquid spectrum halo + dual specular highlights + glass outer bezel hairline
+ * - Surges thicker, brighter, and faster when thinking or speaking; stays pointer-events-none.
  */
 export function EdgeLightingOverlay({ enabled, runState }: EdgeLightingOverlayProps) {
   const isActive = enabled && runState !== 'idle';
@@ -47,85 +45,85 @@ export function EdgeLightingOverlay({ enabled, runState }: EdgeLightingOverlayPr
 
     const applyFrame = (t: number) => {
       const f = computeEdgeLightingFrame(t, isThinking);
-      const [hBlue, hCyan, hMint, hIris, hRose, hGold] = f.hues;
+      const [hMagenta, hViolet, hBlue, hCyan, hOrchid, hCoral] = f.hues;
       const sat = f.saturation;
       const lit = f.lightness;
 
-      // Primary Gemini Liquid Aurora Ribbon (non-uniform fluid stops)
-      const auroraGradient = `conic-gradient(from ${f.angleDeg}deg at 50% 50%, ${[
-        `hsl(${hBlue} ${sat}% ${lit}%) 0%`,
-        `hsl(${hCyan} ${sat}% ${lit + 6}%) 16%`,
-        `hsl(${hMint} ${Math.max(82, sat - 6)}% ${lit + 2}%) 29%`,
-        `hsl(${hBlue} ${sat}% ${lit}%) 44%`,
-        `hsl(${hIris} ${sat}% ${lit + 3}%) 61%`,
-        `hsl(${hRose} ${Math.max(88, sat - 4)}% ${lit + 4}%) 78%`,
-        `hsl(${hGold} ${sat}% ${lit + 8}%) 89%`,
-        `hsl(${hBlue} ${sat}% ${lit}%) 100%`,
+      // Primary Apple Intelligence Siri liquid spectrum ribbon
+      const siriSpectrum = `conic-gradient(from ${f.angleDeg}deg at 50% 50%, ${[
+        `hsl(${hMagenta} ${sat}% ${lit}%) 0%`,
+        `hsl(${hOrchid} ${sat}% ${lit + 3}%) 16%`,
+        `hsl(${hViolet} ${sat}% ${lit + 2}%) 32%`,
+        `hsl(${hBlue} ${sat}% ${lit}%) 49%`,
+        `hsl(${hCyan} ${sat}% ${lit + 5}%) 66%`,
+        `hsl(${hCoral} ${Math.max(92, sat - 2)}% ${lit + 4}%) 83%`,
+        `hsl(${hMagenta} ${sat}% ${lit}%) 100%`,
       ].join(', ')})`;
 
-      // Counter-rotating soft diffuse plasma halo
-      const haloGradient = `conic-gradient(from ${f.counterAngleDeg}deg at 50% 50%, ${[
-        `hsla(${hCyan}, ${sat}%, ${lit + 8}%, 0.92) 0%`,
-        `hsla(${hBlue}, ${sat}%, ${lit}%, 0.86) 24%`,
-        `hsla(${hIris}, ${sat}%, ${lit + 5}%, 0.92) 50%`,
-        `hsla(${hRose}, ${sat}%, ${lit + 4}%, 0.78) 74%`,
-        `hsla(${hCyan}, ${sat}%, ${lit + 8}%, 0.92) 100%`,
+      // Counter-rotating soft Siri chromatic plasma veil
+      const siriCounterHalo = `conic-gradient(from ${f.counterAngleDeg}deg at 50% 50%, ${[
+        `hsla(${hViolet}, ${sat}%, ${lit + 4}%, 0.96) 0%`,
+        `hsla(${hCyan}, ${sat}%, ${lit + 6}%, 0.94) 24%`,
+        `hsla(${hMagenta}, ${sat}%, ${lit + 2}%, 0.96) 50%`,
+        `hsla(${hCoral}, ${sat}%, ${lit + 5}%, 0.90) 74%`,
+        `hsla(${hViolet}, ${sat}%, ${lit + 4}%, 0.96) 100%`,
       ].join(', ')})`;
 
-      // Dual high-energy specular comet arcs racing along opposite edges
+      // Traveling white-pearl / cyan / magenta specular bezel waves
       const flareAlpha = f.flareStrength;
-      const cometGradient = `conic-gradient(from ${f.cometAngleDeg}deg at 50% 50%, ${[
+      const specularSweeps = `conic-gradient(from ${f.cometAngleDeg}deg at 50% 50%, ${[
         `transparent 0%`,
-        `hsla(${hCyan}, 100%, 78%, ${(flareAlpha * 0.95).toFixed(2)}) 7%`,
-        `hsla(0, 0%, 100%, ${(flareAlpha * 0.9).toFixed(2)}) 11%`,
-        `hsla(${hBlue}, 100%, 68%, ${(flareAlpha * 0.75).toFixed(2)}) 17%`,
-        `transparent 28%`,
+        `hsla(${hCyan}, 100%, 76%, ${(flareAlpha * 0.96).toFixed(2)}) 8%`,
+        `hsla(0, 0%, 100%, ${(flareAlpha * 0.95).toFixed(2)}) 12%`,
+        `hsla(${hViolet}, 100%, 72%, ${(flareAlpha * 0.88).toFixed(2)}) 19%`,
+        `transparent 31%`,
         `transparent 50%`,
-        `hsla(${hIris}, 100%, 76%, ${(flareAlpha * 0.9).toFixed(2)}) 58%`,
-        `hsla(0, 0%, 100%, ${(flareAlpha * 0.85).toFixed(2)}) 62%`,
-        `hsla(${hRose}, 98%, 70%, ${(flareAlpha * 0.7).toFixed(2)}) 68%`,
-        `transparent 79%`,
+        `hsla(${hMagenta}, 100%, 72%, ${(flareAlpha * 0.95).toFixed(2)}) 58%`,
+        `hsla(0, 0%, 100%, ${(flareAlpha * 0.92).toFixed(2)}) 62%`,
+        `hsla(${hCoral}, 100%, 74%, ${(flareAlpha * 0.85).toFixed(2)}) 69%`,
+        `transparent 81%`,
         `transparent 100%`,
       ].join(', ')})`;
 
       if (veilRef.current) {
-        veilRef.current.style.background = auroraGradient;
-        veilRef.current.style.filter = `blur(${f.bloomBlurPx}px)`;
-        veilRef.current.style.opacity = String(Math.min(1, f.glowOpacity * (isThinking ? 0.95 : 0.78)));
+        veilRef.current.style.background = siriSpectrum;
+        veilRef.current.style.filter = `blur(${f.bloomBlurPx}px) saturate(1.28)`;
+        veilRef.current.style.opacity = String(Math.min(1, f.glowOpacity * (isThinking ? 0.98 : 0.90)));
       }
 
       if (haloRef.current) {
-        haloRef.current.style.background = haloGradient;
-        haloRef.current.style.filter = `blur(${isThinking ? 5.5 : 3.5}px)`;
-        haloRef.current.style.opacity = String(Math.min(1, f.glowOpacity * 0.88));
+        haloRef.current.style.background = siriCounterHalo;
+        haloRef.current.style.filter = `blur(${isThinking ? 9 : 6.5}px) saturate(1.25)`;
+        haloRef.current.style.opacity = String(Math.min(1, f.glowOpacity * 0.95));
       }
 
       if (rimRef.current) {
-        rimRef.current.style.background = auroraGradient;
+        rimRef.current.style.background = siriSpectrum;
         rimRef.current.style.padding = `${f.borderThicknessPx}px`;
+        rimRef.current.style.filter = 'saturate(1.22)';
         rimRef.current.style.opacity = String(f.glowOpacity);
       }
 
       if (cometRef.current) {
-        cometRef.current.style.background = cometGradient;
-        cometRef.current.style.padding = `${Math.max(2, f.borderThicknessPx - 0.3)}px`;
-        cometRef.current.style.opacity = String(Math.min(1, flareAlpha + 0.12));
+        cometRef.current.style.background = specularSweeps;
+        cometRef.current.style.padding = `${Math.max(3.6, f.borderThicknessPx - 0.6)}px`;
+        cometRef.current.style.opacity = String(Math.min(1, flareAlpha + 0.16));
       }
 
       if (bloomRef.current) {
-        const blueGlow = `hsla(${hBlue}, 98%, 62%, ${isThinking ? 0.38 : 0.24})`;
-        const cyanGlow = `hsla(${hCyan}, 98%, 64%, ${isThinking ? 0.32 : 0.2})`;
-        const irisGlow = `hsla(${hIris}, 94%, 66%, ${isThinking ? 0.34 : 0.22})`;
+        const magentaGlow = `hsla(${hMagenta}, 98%, 58%, ${isThinking ? 0.44 : 0.34})`;
+        const violetGlow = `hsla(${hViolet}, 96%, 60%, ${isThinking ? 0.40 : 0.30})`;
+        const cyanGlow = `hsla(${hCyan}, 98%, 58%, ${isThinking ? 0.36 : 0.26})`;
         bloomRef.current.style.boxShadow = [
-          `inset 0 0 ${isThinking ? 20 : 14}px ${blueGlow}`,
-          `inset 0 0 ${isThinking ? 42 : 28}px ${cyanGlow}`,
-          `inset 0 0 ${isThinking ? 68 : 44}px ${irisGlow}`,
+          `inset 0 0 ${isThinking ? 28 : 20}px ${magentaGlow}`,
+          `inset 0 0 ${isThinking ? 58 : 42}px ${violetGlow}`,
+          `inset 0 0 ${isThinking ? 92 : 68}px ${cyanGlow}`,
         ].join(', ');
       }
     };
 
     if (reducedMotion) {
-      applyFrame(1400);
+      applyFrame(1600);
       return;
     }
 
@@ -152,55 +150,59 @@ export function EdgeLightingOverlay({ enabled, runState }: EdgeLightingOverlayPr
     <div
       data-testid="edge-lighting-overlay"
       data-edge-lighting={statusAttr}
-      data-edge-style="gemini-latest-aurora"
+      data-edge-style="iphone-promax-siri-edge"
       aria-hidden="true"
       className={`fixed inset-0 sm:inset-y-0 sm:left-1/2 sm:-translate-x-1/2 sm:w-full sm:max-w-[420px] sm:rounded-[28px] overflow-hidden pointer-events-none z-40 transition-opacity duration-300 ${
         isActive ? 'opacity-100' : 'opacity-0'
       }`}
     >
-      {/* Layer 1: Deep Inward Glass Ambient Vignette */}
-      <div ref={bloomRef} className="absolute inset-0 sm:rounded-[28px]" />
+      {/* Layer 1: Deep Inward iPhone Pro Max OLED Edge Bloom */}
+      <div ref={bloomRef} className="absolute inset-0 rounded-[24px] sm:rounded-[28px]" />
 
-      {/* Layer 2: Blurred Liquid-Aurora Inward Light Bleed */}
+      {/* Layer 2: Wide Blurred Apple Intelligence Siri Plasma Bezel */}
       <div
         ref={veilRef}
-        className="absolute inset-0 sm:rounded-[28px]"
+        className="absolute inset-0 rounded-[24px] sm:rounded-[28px]"
         style={{
-          padding: isThinking ? '14px' : '10px',
+          padding: isThinking ? '26px' : '19px',
           ...BORDER_RING_MASK,
         }}
       />
 
-      {/* Layer 3: Counter-Rotating Chromatic Soft Halo */}
+      {/* Layer 3: Counter-Flowing Iridescent Siri Chromatic Halo */}
       <div
         ref={haloRef}
-        className="absolute inset-0 sm:rounded-[28px]"
+        className="absolute inset-0 rounded-[24px] sm:rounded-[28px]"
         style={{
-          padding: isThinking ? '7px' : '5px',
+          padding: isThinking ? '13px' : '9px',
           ...BORDER_RING_MASK,
         }}
       />
 
-      {/* Layer 4: Crisp 4-Edge Gemini Liquid Rim Hairline */}
+      {/* Layer 4: Bold Liquid-Glass Siri Perimeter Ribbon */}
       <div
         ref={rimRef}
-        className="absolute inset-0 sm:rounded-[28px]"
+        className="absolute inset-0 rounded-[24px] sm:rounded-[28px]"
         style={{
-          padding: '2.6px',
+          padding: '4.8px',
           ...BORDER_RING_MASK,
         }}
       />
 
-      {/* Layer 5: Dual Traveling Specular Gemini Comet Sweeps */}
+      {/* Layer 5: Dual Traveling White-Cyan & Magenta Siri Specular Sweeps */}
       <div
         ref={cometRef}
-        className="absolute inset-0 sm:rounded-[28px] mix-blend-screen"
+        className="absolute inset-0 rounded-[24px] sm:rounded-[28px] mix-blend-screen"
         style={{
-          padding: '2.4px',
+          padding: '4.2px',
           ...BORDER_RING_MASK,
         }}
+      />
+
+      {/* Layer 6: Subtle Super Retina Glass Bevel Inner Specular Rim */}
+      <div
+        className="absolute inset-[1px] rounded-[23px] sm:rounded-[27px] border border-white/35"
       />
     </div>
   );
 }
-

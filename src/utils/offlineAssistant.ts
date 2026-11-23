@@ -142,12 +142,17 @@ export function buildOfflineAssistantReply(params: {
     };
   }
 
-  if (intent.kind === 'studio' && intent.studioId && !params.hasPremiumFeaturesAccess) {
+  if (
+    intent.kind === 'studio' &&
+    intent.studioId &&
+    !params.hasActiveSubscription &&
+    !params.hasPremiumFeaturesAccess
+  ) {
     return {
       gate: 'PREMIUM_REQUIRED',
       text: isEnglish
-        ? `This Creation Studio is locked. Activate a License Key or unlock the 18 Premium Features package in License & Subscription.`
-        : `Hajur ${boss}, yo Creation Studio locked chha. License Key active garnuhos wa 18 Premium Features separate package unlock garnuhos.`,
+        ? `This Creation Studio is locked. Purchase any Subscription Plan or activate a License Key in License & Subscription to unlock all 18 features.`
+        : `Hajur ${boss}, yo Creation Studio locked chha. Kunaipani Subscription Plan kinnuhos wa License Key active garnuhos — sabai 18 features khulchha.`,
     };
   }
 
@@ -179,17 +184,22 @@ export function buildOfflineAssistantReply(params: {
   // Battery / Charge status
   if (/\b(battery|charge|charger|charging|percent)\b/i.test(lower)) {
     if (typeof params.batteryPercent === 'number') {
+      const pct = Math.round(params.batteryPercent);
       const stateText = params.batteryCharging ? 'charging' : 'not charging';
       return {
         text: isEnglish
-          ? `Battery is at ${Math.round(params.batteryPercent)} percent and currently ${stateText}.`
-          : `Hajur ${boss}, battery ${Math.round(params.batteryPercent)}% chha ra aile ${params.batteryCharging ? 'charge bhairaheko chha' : 'charger jodeko chhaina'}.`,
+          ? `Battery is at ${pct} percent and currently ${stateText}.`
+          : pct >= 100 && params.batteryCharging
+            ? `हजुर ${boss}, मोबाइलको चार्ज पूरा भयो।`
+            : params.batteryCharging
+              ? `हजुर ${boss}, मोबाइल चार्ज हुँदैछ। अहिले ब्याट्री ${pct}% छ।`
+              : `हजुर ${boss}, ब्याट्री ${pct}% छ र अहिले चार्जर जोडिएको छैन।`,
       };
     }
     return {
       text: isEnglish
         ? 'Offline mode active. Battery monitor will announce automatically when you plug or unplug the charger.'
-        : `Hajur ${boss}, charger jodauda wa hatauda ma aafai English ma charge ra battery percentage bhanne chhu.`,
+        : `हजुर ${boss}, चार्जर जोड्दा वा निकाल्दा म आफैँ नेपालीमा ब्याट्रीको जानकारी दिनेछु।`,
     };
   }
 

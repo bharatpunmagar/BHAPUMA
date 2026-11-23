@@ -9,6 +9,7 @@ import type {
   BrandingConfig,
   EntitlementState,
   LicenseRecord,
+  PaymentSettingsConfig,
   PaymentVerificationRequest,
   PremiumFeaturesConfig,
   PurchaseType,
@@ -28,6 +29,7 @@ import {
   computeTrialStatus,
   DAILY_FREE_TRIAL_SECONDS,
   DEFAULT_BRANDING,
+  DEFAULT_PAYMENT_SETTINGS,
   DEFAULT_PREMIUM_PACKAGE,
   DEFAULT_SUBSCRIPTION_PLANS,
   evaluateLicenseForDevice,
@@ -36,15 +38,19 @@ import {
   hasDuplicateTransaction,
   hasLicenseKeyFullUnlock,
   hasPendingPaymentForSubject,
+  isSingleSuperAdmin,
   isSubscriptionExpired,
   LIFETIME_DAILY_FAIR_USE_REQUESTS,
   migrateCatalogToV2,
   normalizeLicenseKey,
   OFFICIAL_PLAN_IDS,
+  ONE_KEY_ONE_DEVICE_LIMIT,
   PREMIUM_FEATURES_PACKAGE_ID,
   sanitizeDeviceHash,
   sanitizeHexColor,
   SUBSCRIPTION_CATALOG_VERSION,
+  SUPER_ADMIN_EMAIL,
+  validatePaymentSettingsUpdate,
   validatePlanPriceUpdate,
   validatePremiumPackageConfig,
   verifyPaymentOrderPrice,
@@ -53,8 +59,12 @@ import {
 
 const DATA_DIR = path.join(process.cwd(), '.roshni-data');
 const DB_FILE = path.join(DATA_DIR, 'license-db.json');
+const AUDIT_LOG_FILE = path.join(DATA_DIR, 'audit-logs.jsonl');
 const SECRET_FILE = path.join(DATA_DIR, 'hmac-secret.key');
 const SID_COOKIE = 'roshni_sid';
+
+// Per-key in-memory lock to guarantee atomic single-device activation (blocks simultaneous race attempts)
+const activatingKeysInFlight = new Set<string>();
 
 interface DailyUsageBucket {
   dateKey: string;
@@ -80,6 +90,7 @@ interface PersistedDb {
   plans: SubscriptionPlan[];
   premiumPackage: PremiumFeaturesConfig;
   branding: BrandingConfig;
+  paymentSettings: PaymentSettingsConfig;
   licenses: Record<string, LicenseRecord>;
   payments: PaymentVerificationRequest[];
   activations: ActivationHistoryEntry[];
@@ -136,6 +147,7 @@ function createInitialDb(): PersistedDb {
     plans: DEFAULT_SUBSCRIPTION_PLANS.map((p) => ({ ...p })),
     premiumPackage: { ...DEFAULT_PREMIUM_PACKAGE },
     branding: { ...DEFAULT_BRANDING },
+    paymentSettings: { ...DEFAULT_PAYMENT_SETTINGS },
     licenses: {},
     payments: [],
     activations: [],
@@ -159,13 +171,17 @@ function loadDb(): PersistedDb {
       const parsed = JSON.parse(fs.readFileSync(DB_FILE, 'utf-8')) as Partial<PersistedDb>;
       const initial = createInitialDb();
       const migratedPlans = migrateCatalogToV2(parsed.plans, parsed.catalogVersion);
+      const singleAdminList = [SUPER_ADMIN_EMAIL.toLowerCase()];
       const needsMigrationSave =
         parsed.catalogVersion !== SUBSCRIPTION_CATALOG_VERSION ||
         JSON.stringify(parsed.plans || []) !== JSON.stringify(migratedPlans) ||
         !parsed.premiumPackage ||
+        !parsed.paymentSettings ||
         !parsed.subscriptionsBySubject ||
         !parsed.premiumAccessBySubject ||
-        !parsed.knownUsers;
+        !parsed.knownUsers ||
+        JSON.stringify(parsed.adminEmails || []) !== JSON.stringify(singleAdminList) ||
+        (Array.isArray(parsed.adminUids) && parsed.adminUids.length > 0);
 
       const premiumPkg: PremiumFeaturesConfig =
         parsed.premiumPackage && typeof parsed.premiumPackage === 'object'
@@ -196,12 +212,47 @@ function loadDb(): PersistedDb {
           }))
         : [];
 
+      const rawLicenses =
+        parsed.licenses && typeof parsed.licenses === 'object' ? parsed.licenses : {};
+      const normalizedLicenses: Record<string, LicenseRecord> = {};
+      for (const [k, lic] of Object.entries(rawLicenses)) {
+        normalizedLicenses[k] = {
+          ...lic,
+          maxDevices: ONE_KEY_ONE_DEVICE_LIMIT,
+          ownerEmail: typeof lic.ownerEmail === 'string' ? lic.ownerEmail : '',
+        };
+      }
+
+      const paymentSettings: PaymentSettingsConfig =
+        parsed.paymentSettings && typeof parsed.paymentSettings === 'object'
+          ? {
+              ...initial.paymentSettings,
+              ...parsed.paymentSettings,
+              qrImageUrl:
+                typeof parsed.paymentSettings.qrImageUrl === 'string' &&
+                parsed.paymentSettings.qrImageUrl.trim()
+                  ? parsed.paymentSettings.qrImageUrl.trim()
+                  : initial.paymentSettings.qrImageUrl,
+            }
+          : { ...DEFAULT_PAYMENT_SETTINGS };
+
       dbCache = {
         catalogVersion: SUBSCRIPTION_CATALOG_VERSION,
         plans: migratedPlans,
         premiumPackage: premiumPkg,
-        branding: parsed.branding ? { ...initial.branding, ...parsed.branding } : initial.branding,
-        licenses: parsed.licenses && typeof parsed.licenses === 'object' ? parsed.licenses : {},
+        branding: parsed.branding
+          ? {
+              ...initial.branding,
+              ...parsed.branding,
+              logoUrl:
+                !parsed.branding.logoUrl?.trim() ||
+                parsed.branding.logoUrl.includes('0822a864.png')
+                  ? initial.branding.logoUrl
+                  : parsed.branding.logoUrl,
+            }
+          : initial.branding,
+        paymentSettings,
+        licenses: normalizedLicenses,
         payments: normalizedPayments,
         activations: Array.isArray(parsed.activations) ? parsed.activations : [],
         usageBySubject: parsed.usageBySubject && typeof parsed.usageBySubject === 'object' ? parsed.usageBySubject : {},
@@ -217,16 +268,8 @@ function loadDb(): PersistedDb {
             : {},
         knownUsers:
           parsed.knownUsers && typeof parsed.knownUsers === 'object' ? parsed.knownUsers : {},
-        adminEmails:
-          Array.isArray(parsed.adminEmails) && parsed.adminEmails.length > 0
-            ? Array.from(
-                new Set([
-                  ...parsed.adminEmails.map((e) => e.toLowerCase()),
-                  BOOTSTRAP_ADMIN_EMAIL.toLowerCase(),
-                ])
-              )
-            : initial.adminEmails,
-        adminUids: Array.isArray(parsed.adminUids) ? parsed.adminUids : [],
+        adminEmails: [SUPER_ADMIN_EMAIL.toLowerCase()],
+        adminUids: [],
       };
 
       if (needsMigrationSave) {
@@ -247,6 +290,56 @@ function saveDb(db: PersistedDb): void {
   const tmpFile = `${DB_FILE}.tmp`;
   fs.writeFileSync(tmpFile, JSON.stringify(db, null, 2), 'utf-8');
   fs.renameSync(tmpFile, DB_FILE);
+}
+
+/**
+ * Append-only immutable audit log writer. Never truncates or deletes existing entries,
+ * and appends each record to `.roshni-data/audit-logs.jsonl`.
+ */
+function appendImmutableAuditLog(
+  db: PersistedDb,
+  params: Omit<ActivationHistoryEntry, 'id' | 'createdAt'> & { createdAt?: string }
+): ActivationHistoryEntry {
+  const entry: ActivationHistoryEntry = {
+    id: `act_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+    licenseKey: params.licenseKey,
+    deviceHash: params.deviceHash || '',
+    customerName: params.customerName || 'System',
+    action: params.action,
+    detail: params.detail || '',
+    actorUid: params.actorUid || '',
+    actorEmail: params.actorEmail || '',
+    targetType: params.targetType || 'license',
+    accountUid: params.accountUid || '',
+    accountEmail: params.accountEmail || '',
+    createdAt: params.createdAt || new Date().toISOString(),
+  };
+  db.activations.unshift(entry);
+  try {
+    ensureDataDir();
+    fs.appendFileSync(AUDIT_LOG_FILE, `${JSON.stringify(entry)}\n`, 'utf-8');
+  } catch {
+    // ignore append errors if filesystem is restricted
+  }
+  return entry;
+}
+
+function revokeSubscriptionsLinkedToKey(db: PersistedDb, licenseKey: string, nextStatus: 'revoked' | 'expired' = 'revoked'): void {
+  const nowIso = new Date().toISOString();
+  for (const [subKey, boundKey] of Object.entries(db.activeKeyBySubject)) {
+    if (boundKey === licenseKey) {
+      delete db.activeKeyBySubject[subKey];
+    }
+  }
+  for (const [subKey, sub] of Object.entries(db.subscriptionsBySubject)) {
+    if (sub && sub.licenseKey === licenseKey) {
+      db.subscriptionsBySubject[subKey] = {
+        ...sub,
+        status: nextStatus,
+        updatedAt: nowIso,
+      };
+    }
+  }
 }
 
 export interface VerifiedFirebaseUser {
@@ -279,12 +372,7 @@ export async function verifyFirebaseBearerToken(req: Request): Promise<VerifiedF
 }
 
 export function isVerifiedAdmin(user: VerifiedFirebaseUser | null): boolean {
-  if (!user || !user.emailVerified) return false;
-  const db = loadDb();
-  return (
-    db.adminEmails.includes(user.email.toLowerCase()) ||
-    db.adminUids.includes(user.uid)
-  );
+  return isSingleSuperAdmin(user);
 }
 
 function parseCookies(cookieHeader: string | undefined): Record<string, string> {
@@ -460,17 +548,42 @@ function findSubscriptionRecordForIdentity(
   identity: RequestIdentity
 ): UserSubscriptionRecord | null {
   const keys = getLookupSubjectKeys(identity);
+  const callerUid = identity.user?.uid || '';
   for (const k of keys) {
     const rec = db.subscriptionsBySubject[k];
-    if (rec) {
-      // Enforce automatic expiration
-      if (rec.status === 'active' && isSubscriptionExpired(rec)) {
-        rec.status = 'expired';
-        rec.updatedAt = new Date().toISOString();
-        saveDb(db);
-      }
-      return rec;
+    if (!rec) continue;
+
+    // Strict One Key = One Device & Account enforcement:
+    // A subscription bound to a license key or specific device cannot be used on a different device or different Google account
+    if (rec.deviceHash && rec.deviceHash !== identity.deviceHash) {
+      continue;
     }
+    if (rec.uid && callerUid && rec.uid !== callerUid) {
+      continue;
+    }
+    if (rec.licenseKey) {
+      const linkedLic = db.licenses[rec.licenseKey];
+      if (linkedLic) {
+        const evalRes = evaluateLicenseForDevice(linkedLic, identity.deviceHash, Date.now(), callerUid);
+        const boundHere = linkedLic.boundDevices.some((d) => d.deviceHash === identity.deviceHash);
+        if (!evalRes.valid || linkedLic.status !== 'active' || (linkedLic.boundDevices.length > 0 && !boundHere)) {
+          if (rec.status === 'active') {
+            rec.status = linkedLic.status === 'revoked' ? 'revoked' : 'expired';
+            rec.updatedAt = new Date().toISOString();
+            saveDb(db);
+          }
+          continue;
+        }
+      }
+    }
+
+    // Enforce automatic expiration
+    if (rec.status === 'active' && isSubscriptionExpired(rec)) {
+      rec.status = 'expired';
+      rec.updatedAt = new Date().toISOString();
+      saveDb(db);
+    }
+    return rec;
   }
   return null;
 }
@@ -497,6 +610,7 @@ function findActiveLicenseForIdentity(db: PersistedDb, identity: RequestIdentity
   let lastInvalidMessage: string | undefined;
   let lastBadLic: LicenseRecord | null = null;
   const nowMs = Date.now();
+  const callerUid = identity.user?.uid || '';
 
   for (const key of candidateKeys) {
     const lic = db.licenses[key];
@@ -515,13 +629,14 @@ function findActiveLicenseForIdentity(db: PersistedDb, identity: RequestIdentity
       saveDb(db);
     }
 
-    const evalRes = evaluateLicenseForDevice(lic, identity.deviceHash, nowMs);
+    const evalRes = evaluateLicenseForDevice(lic, identity.deviceHash, nowMs, callerUid);
     if (evalRes.valid) {
-      const bound = lic.boundDevices.some((d) => d.deviceHash === identity.deviceHash);
+      // Strictly bind to the single first registered device
+      const bound = lic.boundDevices.slice(0, 1).some((d) => d.deviceHash === identity.deviceHash);
       if (bound) {
         return { license: lic };
       }
-      lastInvalidMessage = 'Device removed by Admin or not bound to this device.';
+      lastInvalidMessage = 'Device removed by Super Admin or not bound to this device.';
       lastBadLic = lic;
     } else {
       lastInvalidMessage = evalRes.message;
@@ -578,10 +693,10 @@ function hasFullLicenseKeyAccess(db: PersistedDb, identity: RequestIdentity): bo
 }
 
 export function hasPremiumFeaturesAccess(identity: RequestIdentity): boolean {
+  if (hasActiveSubscriptionForIdentity(identity)) return true;
   const db = loadDb();
   const rec = findPremiumAccessForIdentity(db, identity);
-  if (rec?.hasAccess) return true;
-  return hasFullLicenseKeyAccess(db, identity);
+  return Boolean(rec?.hasAccess);
 }
 
 export function requirePremiumFeaturesOrReject(
@@ -594,7 +709,7 @@ export function requirePremiumFeaturesOrReject(
   res.status(403).json({
     code: 'PREMIUM_FEATURES_LOCKED',
     error:
-      '18 Premium Features are locked. Activate a License Key to unlock all features, or purchase the 18 Features package separately.',
+      'Active Subscription Plan or License Key required to unlock all 18 Creation Studios.',
   });
   return false;
 }
@@ -714,22 +829,23 @@ export function computeEntitlementState(identity: RequestIdentity): EntitlementS
     };
   }
 
-  // Build Separate 18 Premium Features Access Status (unlocked via separate purchase OR active License Key)
+  // 18 Creation Studios Access Status (included automatically with ANY active Subscription Plan OR License Key)
   const fullLicenseUnlocked = hasFullLicenseKeyAccess(db, identity);
   let premiumStatusSummary: EntitlementState['premiumFeaturesStatus'];
-  if (premRecord?.hasAccess) {
+  if (hasActiveSubscription) {
+    premiumStatusSummary = {
+      hasAccess: true,
+      purchaseStatus: fullLicenseUnlocked ? 'granted_by_admin' : 'approved',
+      pricePaidNpr: subRecord?.priceNpr ?? license?.priceNpr ?? premRecord?.pricePaidNpr ?? null,
+      unlockedAtIso:
+        subRecord?.activatedAtIso || license?.activatedAtIso || premRecord?.unlockedAtIso || '',
+    };
+  } else if (premRecord?.hasAccess) {
     premiumStatusSummary = {
       hasAccess: true,
       purchaseStatus: premRecord.purchaseStatus,
       pricePaidNpr: premRecord.pricePaidNpr,
       unlockedAtIso: premRecord.unlockedAtIso,
-    };
-  } else if (fullLicenseUnlocked) {
-    premiumStatusSummary = {
-      hasAccess: true,
-      purchaseStatus: 'granted_by_admin',
-      pricePaidNpr: null,
-      unlockedAtIso: subRecord?.activatedAtIso || license?.activatedAtIso || '',
     };
   } else if (pendingPremPay) {
     premiumStatusSummary = {
@@ -747,10 +863,9 @@ export function computeEntitlementState(identity: RequestIdentity): EntitlementS
       unlockedAtIso: '',
     };
   } else {
-    const latestRejected = myPayments.find((p) => p.purchaseType === 'premium_features' && p.status === 'rejected');
     premiumStatusSummary = {
       hasAccess: false,
-      purchaseStatus: latestRejected ? 'rejected' : 'not_purchased',
+      purchaseStatus: 'not_purchased',
       pricePaidNpr: null,
       unlockedAtIso: '',
     };
@@ -795,7 +910,9 @@ export function computeEntitlementState(identity: RequestIdentity): EntitlementS
     plans: db.plans.filter((p) => p.isActive),
     premiumPackage: db.premiumPackage,
     branding: db.branding,
+    paymentSettings: db.paymentSettings,
     isAdmin: identity.isAdmin,
+    role: identity.isAdmin ? 'super_admin' : 'user',
   };
 }
 
@@ -1013,6 +1130,11 @@ export function registerLicenseRoutes(app: import('express').Express) {
     res.json({ branding: db.branding });
   });
 
+  app.get('/api/payment-settings', (_req, res) => {
+    const db = loadDb();
+    res.json({ paymentSettings: db.paymentSettings });
+  });
+
   app.get('/api/plans', (_req, res) => {
     const db = loadDb();
     res.json({
@@ -1046,7 +1168,7 @@ export function registerLicenseRoutes(app: import('express').Express) {
     res.status(result.allowed ? 200 : result.statusCode).json(result.entitlement);
   });
 
-  // Activate Subscription License Key (NEVER unlocks the 18 Premium Features)
+  // Activate Subscription License Key — strictly enforces ONE KEY = ONE DEVICE + PERMANENT ACCOUNT BINDING
   app.post('/api/license/activate', async (req, res) => {
     const identity = await resolveRequestIdentity(req, res);
     const rawKey = String(req.body?.key || '');
@@ -1062,82 +1184,116 @@ export function registerLicenseRoutes(app: import('express').Express) {
       return;
     }
 
-    const db = loadDb();
-    recordKnownUser(db, identity, { name: customerName, phone: customerPhone });
-    const lic = db.licenses[key];
-    if (!lic) {
-      res.status(404).json({ error: 'Invalid License Key. Please check the key or contact Admin.' });
-      return;
-    }
-
-    const evalRes = evaluateLicenseForDevice(lic, identity.deviceHash);
-    if (!evalRes.valid) {
-      res.status(403).json({ error: evalRes.message });
-      return;
-    }
-
-    const nowIso = new Date().toISOString();
-    const existingDevice = lic.boundDevices.find((d) => d.deviceHash === identity.deviceHash);
-    if (existingDevice) {
-      existingDevice.lastSeenAt = nowIso;
-      existingDevice.deviceLabel = deviceLabel || existingDevice.deviceLabel;
-    } else {
-      lic.boundDevices.push({
-        deviceHash: identity.deviceHash,
-        deviceLabel: deviceLabel || 'ROSHNI Device',
-        boundAt: nowIso,
-        lastSeenAt: nowIso,
+    // Prevent simultaneous concurrent activation across multiple devices
+    if (activatingKeysInFlight.has(key)) {
+      res.status(409).json({
+        error: 'Concurrent activation blocked. This key can only be activated on one device at a time.',
       });
+      return;
     }
 
-    if (!lic.activatedAtIso) {
-      lic.activatedAtIso = nowIso;
-      lic.expiresAtIso = computeExpiryIso(Date.now(), lic.durationDays, lic.isLifetime);
+    activatingKeysInFlight.add(key);
+    try {
+      const db = loadDb();
+      recordKnownUser(db, identity, { name: customerName, phone: customerPhone });
+      const lic = db.licenses[key];
+      if (!lic) {
+        res.status(404).json({ error: 'Invalid License Key. Please check the key or contact Admin.' });
+        return;
+      }
+
+      // Normalize legacy keys to strictly 1 device
+      lic.maxDevices = ONE_KEY_ONE_DEVICE_LIMIT;
+      if (lic.boundDevices.length > ONE_KEY_ONE_DEVICE_LIMIT) {
+        lic.boundDevices = lic.boundDevices.slice(0, ONE_KEY_ONE_DEVICE_LIMIT);
+      }
+
+      const callerUid = identity.user?.uid || '';
+      const callerEmail = identity.user?.email || '';
+      const evalRes = evaluateLicenseForDevice(lic, identity.deviceHash, Date.now(), callerUid);
+      if (!evalRes.valid) {
+        appendImmutableAuditLog(db, {
+          licenseKey: lic.key,
+          deviceHash: identity.deviceHash,
+          customerName: customerName || identity.user?.name || 'Unauthorized Attempt',
+          action: 'activation_rejected',
+          detail: `Blocked (${evalRes.reason}): ${evalRes.message}`,
+          targetType: 'license',
+          accountUid: callerUid,
+          accountEmail: callerEmail,
+        });
+        saveDb(db);
+        res.status(403).json({ error: evalRes.message, reason: evalRes.reason });
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const existingDevice = lic.boundDevices.find((d) => d.deviceHash === identity.deviceHash);
+      if (existingDevice) {
+        existingDevice.lastSeenAt = nowIso;
+        existingDevice.deviceLabel = deviceLabel || existingDevice.deviceLabel;
+      } else {
+        lic.boundDevices.push({
+          deviceHash: identity.deviceHash,
+          deviceLabel: deviceLabel || 'BHAPUMA Device',
+          boundAt: nowIso,
+          lastSeenAt: nowIso,
+        });
+      }
+
+      if (!lic.activatedAtIso) {
+        lic.activatedAtIso = nowIso;
+        lic.expiresAtIso = computeExpiryIso(Date.now(), lic.durationDays, lic.isLifetime);
+      }
+      lic.status = 'active';
+      if (customerName && !lic.assignedToName) lic.assignedToName = customerName;
+      if (customerPhone && !lic.assignedToPhone) lic.assignedToPhone = customerPhone;
+      if (callerUid && !lic.ownerUid) lic.ownerUid = callerUid;
+      if (callerEmail && !lic.ownerEmail) lic.ownerEmail = callerEmail;
+      lic.updatedAt = nowIso;
+
+      const targetKeys = getLookupSubjectKeys(identity);
+      applyCanonicalSubscription({
+        db,
+        targetKeys,
+        uid: callerUid,
+        deviceHash: identity.deviceHash,
+        customerName: lic.assignedToName || customerName || identity.user?.name || 'Subscriber',
+        customerEmail: callerEmail || lic.ownerEmail || '',
+        customerPhone: lic.assignedToPhone || customerPhone || '',
+        plan: {
+          id: lic.planId,
+          name: lic.planName,
+          priceNpr: lic.priceNpr,
+          durationDays: lic.durationDays,
+          isLifetime: lic.isLifetime,
+        },
+        paidAmountNpr: lic.priceNpr,
+        source: 'license_key',
+        licenseKey: lic.key,
+      });
+
+      appendImmutableAuditLog(db, {
+        licenseKey: lic.key,
+        deviceHash: identity.deviceHash,
+        customerName: lic.assignedToName || customerName || callerEmail || 'Customer',
+        action: 'activated',
+        detail: `Permanently bound 1/1 Device (${deviceLabel}) & Account (${callerEmail || callerUid || 'Device-Bound'})`,
+        targetType: 'license',
+        accountUid: lic.ownerUid || callerUid,
+        accountEmail: lic.ownerEmail || callerEmail,
+        createdAt: nowIso,
+      });
+
+      saveDb(db);
+      res.json({
+        ok: true,
+        message: `Activated ${lic.planName} License Key! Permanently bound to this account & device (1/1). All features are unlocked.`,
+        entitlement: computeEntitlementState(identity),
+      });
+    } finally {
+      activatingKeysInFlight.delete(key);
     }
-    lic.status = 'active';
-    if (customerName && !lic.assignedToName) lic.assignedToName = customerName;
-    if (customerPhone && !lic.assignedToPhone) lic.assignedToPhone = customerPhone;
-    if (identity.user?.uid && !lic.ownerUid) lic.ownerUid = identity.user.uid;
-    lic.updatedAt = nowIso;
-
-    const targetKeys = getLookupSubjectKeys(identity);
-    applyCanonicalSubscription({
-      db,
-      targetKeys,
-      uid: identity.user?.uid || '',
-      deviceHash: identity.deviceHash,
-      customerName: lic.assignedToName || customerName || identity.user?.name || 'Subscriber',
-      customerEmail: identity.user?.email || '',
-      customerPhone: lic.assignedToPhone || customerPhone || '',
-      plan: {
-        id: lic.planId,
-        name: lic.planName,
-        priceNpr: lic.priceNpr,
-        durationDays: lic.durationDays,
-        isLifetime: lic.isLifetime,
-      },
-      paidAmountNpr: lic.priceNpr,
-      source: 'license_key',
-      licenseKey: lic.key,
-    });
-
-    db.activations.unshift({
-      id: `act_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
-      licenseKey: lic.key,
-      deviceHash: identity.deviceHash,
-      customerName: lic.assignedToName || customerName || 'Customer',
-      action: 'activated',
-      detail: `Bound ${deviceLabel} (${lic.boundDevices.length}/${lic.maxDevices}) · Full License Access`,
-      createdAt: nowIso,
-    });
-    db.activations = db.activations.slice(0, 500);
-
-    saveDb(db);
-    res.json({
-      ok: true,
-      message: `Activated ${lic.planName} License Key! All features (Subscription tools & all 18 Creation Studios) are unlocked.`,
-      entitlement: computeEntitlementState(identity),
-    });
   });
 
   // Submit Separate Payment Verification Request ('subscription' OR 'premium_features')
@@ -1189,21 +1345,11 @@ export function registerLicenseRoutes(app: import('express').Express) {
     let authoritativeAmountNpr = 0;
 
     if (purchaseType === 'premium_features') {
-      const premRec = findPremiumAccessForIdentity(db, identity);
-      if (premRec?.hasAccess) {
-        res.status(409).json({
-          error: 'Your account already has active access to the 18 Premium Features.',
-        });
-        return;
-      }
-      const premCheck = verifyPremiumPackageOrderPrice(db.premiumPackage, req.body?.expectedAmountNpr);
-      if (!premCheck.ok) {
-        res.status(400).json({ error: premCheck.error });
-        return;
-      }
-      resolvedPlanId = PREMIUM_FEATURES_PACKAGE_ID;
-      resolvedPlanName = db.premiumPackage.name;
-      authoritativeAmountNpr = premCheck.authoritativeAmountNpr;
+      res.status(400).json({
+        error:
+          'All 18 Creation Studios are now included with every Subscription Plan and License Key — no separate purchase is required.',
+      });
+      return;
     } else {
       const plan = db.plans.find((p) => p.id === planId && p.isActive);
       if (!plan) {
@@ -1271,24 +1417,45 @@ export function registerLicenseRoutes(app: import('express').Express) {
     res.json({ payments: list.slice(0, 30) });
   });
 
-  // --- Admin-Protected Middleware ---
+  // --- Single Super Admin Protected Middleware ---
   const requireAdmin = async (
     req: Request,
     res: Response
   ): Promise<RequestIdentity | null> => {
     const identity = await resolveRequestIdentity(req, res);
     if (!identity.user) {
-      res.status(401).json({ error: 'Sign in with Google Admin account first.' });
+      res.status(401).json({
+        error: 'Sign in with the sole Super Admin Google account first.',
+      });
       return null;
     }
     if (!identity.isAdmin) {
       res.status(403).json({
-        error: `Access denied for ${identity.user.email || identity.user.uid}. Authorized Admin required.`,
+        error: `Access denied for ${identity.user.email || identity.user.uid}. Only BHAPUMA's sole owner Super Admin is authorized.`,
       });
       return null;
     }
     return identity;
   };
+
+  // Explicit Single-Owner Lock: admin creation, public registration, and delegation are disabled
+  const rejectAdminDelegation = async (req: Request, res: Response) => {
+    const identity = await resolveRequestIdentity(req, res);
+    if (!identity.user) {
+      res.status(401).json({
+        error: 'Authentication required. Admin registration is disabled.',
+      });
+      return;
+    }
+    res.status(403).json({
+      error:
+        'Single Owner Lock: Admin creation, public admin registration, and role delegation are disabled.',
+    });
+  };
+  app.all('/api/admin/admins', rejectAdminDelegation);
+  app.all('/api/admin/admins/*', rejectAdminDelegation);
+  app.all('/api/admin/delegate', rejectAdminDelegation);
+  app.all('/api/admin/delegate/*', rejectAdminDelegation);
 
   app.get('/api/admin/overview', async (req, res) => {
     const identity = await requireAdmin(req, res);
@@ -1314,7 +1481,7 @@ export function registerLicenseRoutes(app: import('express').Express) {
     const overview: AdminOverviewData = {
       licenses: Object.values(db.licenses).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
       payments: db.payments,
-      activations: db.activations.slice(0, 200),
+      activations: db.activations.slice(0, 500),
       users,
       usageRecords,
       plans: db.plans.filter((p) => p.isActive),
@@ -1322,6 +1489,7 @@ export function registerLicenseRoutes(app: import('express').Express) {
       premiumPackage: db.premiumPackage,
       revenue,
       branding: db.branding,
+      paymentSettings: db.paymentSettings,
     };
     res.json(overview);
   });
@@ -1332,7 +1500,14 @@ export function registerLicenseRoutes(app: import('express').Express) {
     const db = loadDb();
 
     const quantity = Math.max(1, Math.min(20, Math.floor(Number(req.body?.quantity ?? 1))));
-    const maxDevices = Math.max(1, Math.min(500, Math.floor(Number(req.body?.maxDevices ?? 1))));
+    const requestedMaxDevices = Number(req.body?.maxDevices ?? ONE_KEY_ONE_DEVICE_LIMIT);
+    if (Number.isFinite(requestedMaxDevices) && requestedMaxDevices > ONE_KEY_ONE_DEVICE_LIMIT) {
+      res.status(400).json({
+        error: 'Security Policy: One Key = One Device only. Multi-device keys are disabled.',
+      });
+      return;
+    }
+
     const assignedToName = String(req.body?.assignedToName || '').trim().slice(0, 100);
     const assignedToPhone = String(req.body?.assignedToPhone || '').trim().slice(0, 32);
 
@@ -1360,7 +1535,8 @@ export function registerLicenseRoutes(app: import('express').Express) {
         assignedToName,
         assignedToPhone,
         ownerUid: '',
-        maxDevices,
+        ownerEmail: '',
+        maxDevices: ONE_KEY_ONE_DEVICE_LIMIT,
         boundDevices: [],
         activatedAtIso: '',
         expiresAtIso: '',
@@ -1370,13 +1546,15 @@ export function registerLicenseRoutes(app: import('express').Express) {
         updatedAt: nowIso,
       };
       db.licenses[key] = record;
-      db.activations.unshift({
-        id: `act_${Date.now()}_${i}_${crypto.randomBytes(2).toString('hex')}`,
+      appendImmutableAuditLog(db, {
         licenseKey: key,
         deviceHash: '',
         customerName: assignedToName || 'Unassigned',
         action: 'generated',
-        detail: `${selectedPlan.name} · Max ${maxDevices} device(s)`,
+        detail: `Super Admin generated ${selectedPlan.name} key · Locked 1 Key = 1 Device`,
+        actorUid: identity.user!.uid,
+        actorEmail: identity.user!.email,
+        targetType: 'license',
         createdAt: nowIso,
       });
       created.push(record);
@@ -1405,35 +1583,72 @@ export function registerLicenseRoutes(app: import('express').Express) {
       isLifetime,
       maxDevices,
       resetDevices,
+      reassign,
       assignedToName,
       assignedToPhone,
     } = req.body ?? {};
 
+    if (typeof maxDevices === 'number' && Number.isFinite(maxDevices) && maxDevices > ONE_KEY_ONE_DEVICE_LIMIT) {
+      res.status(400).json({
+        error: 'Security Policy: One Key = One Device only. Device limit cannot exceed 1.',
+      });
+      return;
+    }
+    lic.maxDevices = ONE_KEY_ONE_DEVICE_LIMIT;
+
     if (resetDevices) {
+      const oldDevice = lic.boundDevices[0]?.deviceHash || '';
+      const oldOwner = lic.ownerEmail || lic.ownerUid || lic.assignedToName || 'Previous Device';
       lic.boundDevices = [];
-      for (const [sub, boundKey] of Object.entries(db.activeKeyBySubject)) {
-        if (boundKey === lic.key) delete db.activeKeyBySubject[sub];
+      lic.ownerUid = '';
+      lic.ownerEmail = '';
+      if (!status) {
+        lic.status = 'unused';
       }
-      db.activations.unshift({
-        id: `act_${Date.now()}_rst`,
+      revokeSubscriptionsLinkedToKey(db, lic.key, 'revoked');
+      appendImmutableAuditLog(db, {
         licenseKey: lic.key,
-        deviceHash: '',
+        deviceHash: oldDevice,
         customerName: lic.assignedToName || 'Customer',
         action: 'device_reset',
-        detail: 'Admin reset bound devices',
+        detail: `Super Admin reset device & account binding (released ${oldOwner})`,
+        actorUid: identity.user!.uid,
+        actorEmail: identity.user!.email,
+        targetType: 'license',
         createdAt: nowIso,
       });
     }
 
-    if (typeof maxDevices === 'number' && Number.isFinite(maxDevices)) {
-      lic.maxDevices = Math.max(1, Math.min(500, Math.floor(maxDevices)));
-      db.activations.unshift({
-        id: `act_${Date.now()}_lim`,
+    if (reassign && typeof reassign === 'object') {
+      const nextName = String(reassign.assignedToName ?? '').trim().slice(0, 100);
+      const nextPhone = String(reassign.assignedToPhone ?? '').trim().slice(0, 32);
+      const nextUid = String(reassign.ownerUid ?? '').trim().slice(0, 128);
+      const nextEmail = String(reassign.ownerEmail ?? '').trim().slice(0, 160);
+      const clearBinding = reassign.resetDeviceBinding !== false;
+
+      if (clearBinding) {
+        lic.boundDevices = [];
+        revokeSubscriptionsLinkedToKey(db, lic.key, 'revoked');
+        if (lic.status === 'active') {
+          lic.status = 'unused';
+        }
+      }
+      if (nextName) lic.assignedToName = nextName;
+      if (typeof reassign.assignedToPhone === 'string') lic.assignedToPhone = nextPhone;
+      lic.ownerUid = nextUid;
+      lic.ownerEmail = nextEmail;
+
+      appendImmutableAuditLog(db, {
         licenseKey: lic.key,
-        deviceHash: '',
-        customerName: lic.assignedToName || 'Customer',
-        action: 'device_limit_updated',
-        detail: `Max devices set to ${lic.maxDevices}`,
+        deviceHash: lic.boundDevices[0]?.deviceHash || '',
+        customerName: lic.assignedToName || nextEmail || 'Reassigned User',
+        action: 'reassigned',
+        detail: `Super Admin reassigned key to ${nextName || nextEmail || nextUid || 'New Holder'}${clearBinding ? ' (old device unbound)' : ''}`,
+        actorUid: identity.user!.uid,
+        actorEmail: identity.user!.email,
+        targetType: 'license',
+        accountUid: nextUid,
+        accountEmail: nextEmail,
         createdAt: nowIso,
       });
     }
@@ -1450,26 +1665,44 @@ export function registerLicenseRoutes(app: import('express').Express) {
         return;
       }
       lic.expiresAtIso = new Date(parsed).toISOString();
-      db.activations.unshift({
-        id: `act_${Date.now()}_exp`,
+      appendImmutableAuditLog(db, {
         licenseKey: lic.key,
-        deviceHash: '',
+        deviceHash: lic.boundDevices[0]?.deviceHash || '',
         customerName: lic.assignedToName || 'Customer',
         action: 'expiry_updated',
         detail: `Expiry updated to ${lic.expiresAtIso.slice(0, 10)}`,
+        actorUid: identity.user!.uid,
+        actorEmail: identity.user!.email,
+        targetType: 'license',
         createdAt: nowIso,
       });
     }
 
     if (status && ['active', 'revoked', 'unused', 'expired'].includes(status)) {
       lic.status = status;
-      db.activations.unshift({
-        id: `act_${Date.now()}_st`,
+      if (status === 'revoked' || status === 'expired') {
+        revokeSubscriptionsLinkedToKey(db, lic.key, status === 'revoked' ? 'revoked' : 'expired');
+      } else if (status === 'active') {
+        for (const [subKey, sub] of Object.entries(db.subscriptionsBySubject)) {
+          if (sub && sub.licenseKey === lic.key) {
+            db.subscriptionsBySubject[subKey] = {
+              ...sub,
+              status: 'active',
+              updatedAt: nowIso,
+            };
+            db.activeKeyBySubject[subKey] = lic.key;
+          }
+        }
+      }
+      appendImmutableAuditLog(db, {
         licenseKey: lic.key,
-        deviceHash: '',
+        deviceHash: lic.boundDevices[0]?.deviceHash || '',
         customerName: lic.assignedToName || 'Customer',
         action: status === 'revoked' ? 'revoked' : 'reactivated',
-        detail: `Status changed to ${status}`,
+        detail: `Super Admin changed status to ${status.toUpperCase()}`,
+        actorUid: identity.user!.uid,
+        actorEmail: identity.user!.email,
+        targetType: 'license',
         createdAt: nowIso,
       });
     }
@@ -1486,7 +1719,7 @@ export function registerLicenseRoutes(app: import('express').Express) {
     res.json({ license: lic });
   });
 
-  // Approve / Reject Subscription OR 18 Premium Features Payments Independently
+  // Approve / Reject Subscription Payments (Single Owner Super Admin only)
   app.post('/api/admin/payments/:id/decision', async (req, res) => {
     const identity = await requireAdmin(req, res);
     if (!identity) return;
@@ -1510,8 +1743,20 @@ export function registerLicenseRoutes(app: import('express').Express) {
 
     if (action === 'reject') {
       pay.status = 'rejected';
-      pay.adminNote = adminNote || 'Payment rejected by Admin.';
+      pay.adminNote = adminNote || 'Payment rejected by Super Admin.';
       pay.updatedAt = nowIso;
+      appendImmutableAuditLog(db, {
+        licenseKey: pay.id,
+        deviceHash: pay.deviceHash,
+        customerName: pay.customerName,
+        action: 'payment_rejected',
+        detail: `Super Admin rejected payment (${pay.planName} · TXN ${pay.transactionId})`,
+        actorUid: identity.user!.uid,
+        actorEmail: identity.user!.email,
+        targetType: 'payment',
+        accountUid: pay.uid,
+        createdAt: nowIso,
+      });
       saveDb(db);
       res.json({ payment: pay });
       return;
@@ -1526,7 +1771,7 @@ export function registerLicenseRoutes(app: import('express').Express) {
     if (pay.uid && !pay.uid.startsWith('anon_')) targetKeys.push(`uid:${pay.uid}`);
     if (pay.deviceHash) targetKeys.push(`dev:${pay.deviceHash}`);
 
-    // System B: Separate 18 Premium Features Package approval (NEVER activates a subscription)
+    // System B: Separate 18 Premium Features Package approval (legacy backward compatibility)
     if (pay.purchaseType === 'premium_features') {
       for (const k of targetKeys) {
         db.premiumAccessBySubject[k] = {
@@ -1545,16 +1790,18 @@ export function registerLicenseRoutes(app: import('express').Express) {
         };
       }
 
-      db.activations.unshift({
-        id: `act_${Date.now()}_prem`,
+      appendImmutableAuditLog(db, {
         licenseKey: PREMIUM_FEATURES_PACKAGE_ID,
         deviceHash: pay.deviceHash,
         customerName: pay.customerName,
         action: 'premium_granted',
         detail: `Unlocked 18 Premium Features (${pay.amountNpr} NPR · TXN ${pay.transactionId})`,
+        actorUid: identity.user!.uid,
+        actorEmail: identity.user!.email,
+        targetType: 'payment',
+        accountUid: pay.uid,
         createdAt: nowIso,
       });
-      db.activations = db.activations.slice(0, 500);
 
       pay.status = 'approved';
       pay.adminNote = adminNote || 'Approved · 18 Premium Features unlocked';
@@ -1564,7 +1811,7 @@ export function registerLicenseRoutes(app: import('express').Express) {
       return;
     }
 
-    // System A: Subscription Plan approval (NEVER unlocks the 18 Premium Features)
+    // System A: Subscription Plan approval (unlocks all Subscription tools + all 18 Creation Studios, 1 Key = 1 Device)
     const plan =
       db.plans.find((p) => p.id === pay.planId) || DEFAULT_SUBSCRIPTION_PLANS[0];
     let newKey = generateLicenseKey('ROSHNI');
@@ -1595,7 +1842,8 @@ export function registerLicenseRoutes(app: import('express').Express) {
       assignedToName: pay.customerName,
       assignedToPhone: pay.phoneNumber,
       ownerUid: pay.uid && !pay.uid.startsWith('anon_') ? pay.uid : '',
-      maxDevices: Math.max(1, Number(req.body?.maxDevices ?? 1)),
+      ownerEmail: '',
+      maxDevices: ONE_KEY_ONE_DEVICE_LIMIT,
       boundDevices: pay.deviceHash
         ? [
             {
@@ -1609,26 +1857,28 @@ export function registerLicenseRoutes(app: import('express').Express) {
       activatedAtIso: subRecord.activatedAtIso,
       expiresAtIso: subRecord.expiresAtIso,
       createdByUid: identity.user!.uid,
-      grantsAllFeatures: false,
+      grantsAllFeatures: true,
       createdAt: nowIso,
       updatedAt: nowIso,
     };
 
     db.licenses[newKey] = lic;
-    db.activations.unshift({
-      id: `act_${Date.now()}_pay`,
+    appendImmutableAuditLog(db, {
       licenseKey: newKey,
       deviceHash: pay.deviceHash,
       customerName: pay.customerName,
-      action: 'activated',
-      detail: `Subscription payment verified (${plan.name} · TXN ${pay.transactionId})`,
+      action: 'payment_approved',
+      detail: `Super Admin approved ${plan.name} payment (${pay.amountNpr} NPR · TXN ${pay.transactionId}) · Issued 1-device key`,
+      actorUid: identity.user!.uid,
+      actorEmail: identity.user!.email,
+      targetType: 'payment',
+      accountUid: lic.ownerUid,
       createdAt: nowIso,
     });
-    db.activations = db.activations.slice(0, 500);
 
     pay.status = 'approved';
     pay.assignedLicenseKey = lic.key;
-    pay.adminNote = adminNote || `Approved · Subscription activated (${lic.key})`;
+    pay.adminNote = adminNote || `Approved · Full Subscription + 18 Studios activated (${lic.key})`;
     pay.updatedAt = nowIso;
     saveDb(db);
     res.json({ payment: pay, license: lic });
@@ -1671,6 +1921,16 @@ export function registerLicenseRoutes(app: import('express').Express) {
     };
 
     db.plans = db.plans.map((p) => (p.id === id ? updatedPlan : p));
+    appendImmutableAuditLog(db, {
+      licenseKey: updatedPlan.id,
+      deviceHash: '',
+      customerName: updatedPlan.name,
+      action: 'plan_updated',
+      detail: `Super Admin updated ${updatedPlan.name}: NPR ${updatedPlan.priceNpr} (${updatedPlan.isActive ? 'Enabled' : 'Disabled'})`,
+      actorUid: identity.user!.uid,
+      actorEmail: identity.user!.email,
+      targetType: 'plan',
+    });
     saveDb(db);
     res.json({ plan: updatedPlan, plans: db.plans });
   });
@@ -1708,6 +1968,57 @@ export function registerLicenseRoutes(app: import('express').Express) {
 
     saveDb(db);
     res.json({ premiumPackage: db.premiumPackage });
+  });
+
+  // Super Admin ONLY: Update Official Payment QR & Payment Settings
+  app.put('/api/admin/payment-settings', async (req, res) => {
+    const identity = await requireAdmin(req, res);
+    if (!identity) return;
+    const db = loadDb();
+
+    if (req.body?.resetToDefault === true) {
+      db.paymentSettings = {
+        ...DEFAULT_PAYMENT_SETTINGS,
+        updatedAt: new Date().toISOString(),
+        updatedByEmail: identity.user!.email,
+      };
+      appendImmutableAuditLog(db, {
+        licenseKey: 'PAYMENT_QR',
+        deviceHash: '',
+        customerName: 'Super Admin',
+        action: 'payment_settings_updated',
+        detail: 'Restored Official Uploaded BHAPUMA Payment QR',
+        actorUid: identity.user!.uid,
+        actorEmail: identity.user!.email,
+        targetType: 'payment_settings',
+      });
+      saveDb(db);
+      res.json({ paymentSettings: db.paymentSettings });
+      return;
+    }
+
+    const validation = validatePaymentSettingsUpdate(req.body ?? {}, db.paymentSettings);
+    if (!validation.ok) {
+      res.status(400).json({ error: validation.error });
+      return;
+    }
+
+    db.paymentSettings = {
+      ...validation.settings,
+      updatedByEmail: identity.user!.email,
+    };
+    appendImmutableAuditLog(db, {
+      licenseKey: 'PAYMENT_QR',
+      deviceHash: '',
+      customerName: validation.settings.paymentRecipient,
+      action: 'payment_settings_updated',
+      detail: `Super Admin updated payment QR/settings (${validation.settings.paymentTitle})`,
+      actorUid: identity.user!.uid,
+      actorEmail: identity.user!.email,
+      targetType: 'payment_settings',
+    });
+    saveDb(db);
+    res.json({ paymentSettings: db.paymentSettings });
   });
 
   // Manual Admin Subscription Management for any User (Activate / Extend / Revoke)
@@ -1754,13 +2065,16 @@ export function registerLicenseRoutes(app: import('express').Express) {
           lic.updatedAt = nowIso;
         }
       }
-      db.activations.unshift({
-        id: `act_${Date.now()}_rev`,
+      appendImmutableAuditLog(db, {
         licenseKey: existingSub?.licenseKey || subjectKey,
         deviceHash,
         customerName: profile?.customerName || existingSub?.customerName || 'User',
         action: 'revoked',
-        detail: 'Admin manually revoked subscription',
+        detail: 'Super Admin manually revoked subscription',
+        actorUid: identity.user!.uid,
+        actorEmail: identity.user!.email,
+        targetType: 'user',
+        accountUid: uid,
         createdAt: nowIso,
       });
       saveDb(db);
@@ -1792,13 +2106,16 @@ export function registerLicenseRoutes(app: import('express').Express) {
         db.licenses[existingSub.licenseKey].expiresAtIso = nextExpIso;
         db.licenses[existingSub.licenseKey].updatedAt = nowIso;
       }
-      db.activations.unshift({
-        id: `act_${Date.now()}_ext`,
+      appendImmutableAuditLog(db, {
         licenseKey: existingSub.licenseKey || subjectKey,
         deviceHash,
         customerName: profile?.customerName || existingSub.customerName || 'User',
         action: 'expiry_updated',
-        detail: `Admin extended subscription by ${extendDays} days`,
+        detail: `Super Admin extended subscription by ${extendDays} days`,
+        actorUid: identity.user!.uid,
+        actorEmail: identity.user!.email,
+        targetType: 'user',
+        accountUid: uid,
         createdAt: nowIso,
       });
       saveDb(db);
@@ -1825,13 +2142,16 @@ export function registerLicenseRoutes(app: import('express').Express) {
       paidAmountNpr: plan.priceNpr,
       source: 'admin_manual',
     });
-    db.activations.unshift({
-      id: `act_${Date.now()}_man`,
+    appendImmutableAuditLog(db, {
       licenseKey: subjectKey,
       deviceHash,
       customerName: profile?.customerName || 'Subscriber',
       action: 'subscription_manual',
-      detail: `Admin activated ${plan.name} (excludes 18 Premium Features)`,
+      detail: `Super Admin activated ${plan.name} (includes all 18 Creation Studios)`,
+      actorUid: identity.user!.uid,
+      actorEmail: identity.user!.email,
+      targetType: 'user',
+      accountUid: uid,
       createdAt: nowIso,
     });
     saveDb(db);
@@ -1884,13 +2204,16 @@ export function registerLicenseRoutes(app: import('express').Express) {
       };
     }
 
-    db.activations.unshift({
-      id: `act_${Date.now()}_prm`,
+    appendImmutableAuditLog(db, {
       licenseKey: PREMIUM_FEATURES_PACKAGE_ID,
       deviceHash,
       customerName: profile?.customerName || 'User',
       action: action === 'grant' ? 'premium_granted' : 'premium_revoked',
-      detail: `Admin ${action === 'grant' ? 'granted' : 'revoked'} 18 Premium Features access`,
+      detail: `Super Admin ${action === 'grant' ? 'granted' : 'revoked'} 18 Premium Features access`,
+      actorUid: identity.user!.uid,
+      actorEmail: identity.user!.email,
+      targetType: 'user',
+      accountUid: uid,
       createdAt: nowIso,
     });
     saveDb(db);
@@ -1915,6 +2238,16 @@ export function registerLicenseRoutes(app: import('express').Express) {
       updatedAt: new Date().toISOString(),
     };
     db.branding = next;
+    appendImmutableAuditLog(db, {
+      licenseKey: 'BRANDING',
+      deviceHash: '',
+      customerName: next.profileName,
+      action: 'branding_updated',
+      detail: `Super Admin updated live branding (${next.assistantName} · ${next.profileName})`,
+      actorUid: identity.user!.uid,
+      actorEmail: identity.user!.email,
+      targetType: 'branding',
+    });
     saveDb(db);
     res.json({ branding: next });
   });

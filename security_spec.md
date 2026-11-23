@@ -1,13 +1,15 @@
 # ROSHNI Security Specification (Firestore Rules & Backend Invariants)
 
 ## 1. Data Invariants
-1. **Admin Authority Isolation**: Only Firebase-authenticated users with `email_verified == true` matching `brt.pun.mgr@gmail.com` or an existing `/admins/{uid}` document can create/edit plans, generate/revoke licenses, reset device bindings, approve/reject payments, or update `/config/branding`.
-2. **No Self-Privilege Escalation**: Users creating `/users/{userId}` MUST set `role == 'user'`, `uid == request.auth.uid`, and verified timestamps matching `request.time`. They cannot write to `/admins/{adminUid}`.
-3. **PII Isolation**: Email, phone number, and active license key live in `/users/{userId}/private/info` readable only by the owner or an Admin—never in `/users/{userId}` or blanket-readable paths.
-4. **Master Gate Device Binding**: Any device document `/licenses/{licenseKey}/devices/{deviceHash}` requires its parent `/licenses/{licenseKey}` document to exist (`exists(...)`), and only the license owner or Admin may inspect it.
-5. **Manual Payment Non-Bypass & Terminal State Locking**: Customer-submitted `/payments/{paymentId}` MUST start with `status == 'pending'`, `assignedLicenseKey == ''`, and `adminNote == ''`. Once `status` becomes `'approved'` or `'rejected'`, non-admins cannot alter it, and customers can never transition status.
-6. **Screenshot Size Cap**: Payment screenshots (`screenshotDataUrl`) and logo URLs are strictly bounded (`<= 160000` chars / `<= 120000` chars) to prevent Denial-of-Wallet 1MB doc exhaustion.
-7. **Zero Unfiltered List Queries**: Every `allow list` validates `resource.data` ownership (`ownerUid`/`uid == request.auth.uid`), public catalog active flag (`isActive == true`), or `isBootstrapAdmin()` without calling `get()`/`exists()` inside `allow list`.
+1. **Single Owner Super Admin Isolation**: ONLY the sole verified owner Firebase account (`email_verified == true && email == 'brt.pun.mgr@gmail.com'`) can access admin controls, create/edit plans, generate/revoke/reset/reassign licenses, approve/reject payments, update `/config/branding`, or update `/config/paymentSettings`. Writes to `/admins/{adminUid}` are unconditionally blocked (`allow create, update, delete: if false;`) and admin delegation/public registration is disabled.
+2. **One Key = One Device & Account Lock**: Every `/licenses/{licenseKey}` enforces `maxDevices == 1` and `boundDevicesCount <= 1`. Only Super Admin can reset device binding, revoke, or reassign keys; non-admins can never self-reset, increase `maxDevices`, or share a bound key across devices or accounts.
+3. **Immutable Audit Logs**: Every administrative action and rejected activation attempt creates an immutable record in `/activations/{activationId}` (and server append-only JSONL) with `allow update, delete: if false;`.
+4. **No Self-Privilege Escalation**: Users creating `/users/{userId}` MUST set `role == 'user'`, `uid == request.auth.uid`, and verified timestamps matching `request.time`. No user can elevate themselves or write to `/admins/{adminUid}`.
+5. **PII Isolation**: Email, phone number, and active license key live in `/users/{userId}/private/info` readable only by the owner or an Admin—never in `/users/{userId}` or blanket-readable paths.
+6. **Master Gate Device Binding**: Any device document `/licenses/{licenseKey}/devices/{deviceHash}` requires its parent `/licenses/{licenseKey}` document to exist (`exists(...)`), and only the license owner or Admin may inspect it.
+7. **Manual Payment Non-Bypass & Terminal State Locking**: Customer-submitted `/payments/{paymentId}` MUST start with `status == 'pending'`, `assignedLicenseKey == ''`, and `adminNote == ''`. Once `status` becomes `'approved'` or `'rejected'`, non-admins cannot alter it, and customers can never transition status.
+8. **Screenshot Size Cap**: Payment screenshots (`screenshotDataUrl`) and logo URLs are strictly bounded (`<= 160000` chars / `<= 120000` chars) to prevent Denial-of-Wallet 1MB doc exhaustion.
+9. **Zero Unfiltered List Queries**: Every `allow list` validates `resource.data` ownership (`ownerUid`/`uid == request.auth.uid`), public catalog active flag (`isActive == true`), or `isSuperAdmin()` without calling `get()`/`exists()` inside `allow list`.
 
 ## 2. The "Dirty Dozen" Attack Payloads (All MUST fail with PERMISSION_DENIED)
 1. **Self-Admin Escalation**: Authenticated non-admin creates `/admins/hackerUid` with `{ uid: 'hackerUid', email: 'attacker@evil.com', role: 'admin' }`.

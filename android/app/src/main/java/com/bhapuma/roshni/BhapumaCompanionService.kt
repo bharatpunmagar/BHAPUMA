@@ -9,26 +9,50 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.speech.tts.TextToSpeech
+import android.speech.tts.Voice
+import android.util.Base64
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
+import java.io.File
+import java.security.MessageDigest
 import java.util.Calendar
 import java.util.Locale
 
 class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
 
+  data class PendingSpeech(val text: String, val isEnglish: Boolean)
+
   private var tts: TextToSpeech? = null
   private var ttsReady = false
-  private val pendingSpeech = ArrayDeque<String>()
+  private var activeMediaPlayer: MediaPlayer? = null
+  private val pendingSpeech = ArrayDeque<PendingSpeech>()
+  private val mainHandler = Handler(Looper.getMainLooper())
 
   private var lastChargingState: Boolean? = null
+  private var lastBatteryPercent: Int? = null
+  private var fullChargeAnnouncedForCycle = false
   private var lastLowBucket: Int? = null
   private var lastAnnouncedHourKey: String? = null
+  private var lastEventMessage: String = ""
+  private var lastEventAtMs: Long = 0L
+
+  private var connectivityManager: ConnectivityManager? = null
+  private var networkCallback: ConnectivityManager.NetworkCallback? = null
+  private var lastConfirmedOnline: Boolean? = null
+  private var pendingNetworkRunnable: Runnable? = null
 
   private val systemReceiver =
     object : BroadcastReceiver() {
@@ -39,17 +63,25 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
 
         when (action) {
           Intent.ACTION_POWER_CONNECTED -> {
-            if (!prefs.chargerAlerts) return
+            val prev = lastChargingState
             val (pct, _) = readBatterySnapshot()
             lastChargingState = true
+            lastBatteryPercent = pct
             lastLowBucket = null
-            speakEnglish("Charger connected. Battery is at $pct percent.")
+            if (pct >= 100) fullChargeAnnouncedForCycle = true
+            if (prev != true && prefs.chargerAlerts) {
+              speakNepali(formatChargerConnectedNepali(pct))
+            }
           }
           Intent.ACTION_POWER_DISCONNECTED -> {
-            if (!prefs.chargerAlerts) return
+            val prev = lastChargingState
             val (pct, _) = readBatterySnapshot()
             lastChargingState = false
-            speakEnglish("Charger disconnected. Battery is at $pct percent.")
+            lastBatteryPercent = pct
+            fullChargeAnnouncedForCycle = false
+            if (prev != false && prefs.chargerAlerts) {
+              speakNepali(formatChargerDisconnectedNepali(pct))
+            }
           }
           Intent.ACTION_BATTERY_CHANGED -> {
             val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
@@ -60,16 +92,34 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
                 status == BatteryManager.BATTERY_STATUS_FULL
             if (level < 0 || scale <= 0) return
             val pct = ((level * 100f) / scale).toInt().coerceIn(0, 100)
+            val isBatteryFull =
+              status == BatteryManager.BATTERY_STATUS_FULL || (isCharging && pct >= 100)
 
-            val prev = lastChargingState
+            val prevCharging = lastChargingState
+            val prevPct = lastBatteryPercent
             lastChargingState = isCharging
-            if (prev != null && prev != isCharging && prefs.chargerAlerts) {
+            lastBatteryPercent = pct
+
+            if (prevCharging != null && prevCharging != isCharging && prefs.chargerAlerts) {
               if (isCharging) {
                 lastLowBucket = null
-                speakEnglish("Charger connected. Battery is at $pct percent.")
+                if (isBatteryFull) fullChargeAnnouncedForCycle = true
+                speakNepali(formatChargerConnectedNepali(pct))
               } else {
-                speakEnglish("Charger disconnected. Battery is at $pct percent.")
+                fullChargeAnnouncedForCycle = false
+                speakNepali(formatChargerDisconnectedNepali(pct))
               }
+            }
+
+            if (isCharging && isBatteryFull && !fullChargeAnnouncedForCycle) {
+              if (prevCharging == true && (prevPct == null || prevPct < 100)) {
+                fullChargeAnnouncedForCycle = true
+                if (prefs.batteryFullAlerts) {
+                  speakNepali(BATTERY_FULL_NEPALI)
+                }
+              }
+            } else if (!isCharging) {
+              fullChargeAnnouncedForCycle = false
             }
 
             if (prefs.lowBatteryAlerts && !isCharging && pct <= prefs.lowBatteryThreshold) {
@@ -82,7 +132,7 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
                 }
               if (lastLowBucket != bucket) {
                 lastLowBucket = bucket
-                speakEnglish("Battery is low, $pct percent remaining. Please connect the charger.")
+                speakNepali(formatLowBatteryNepali(pct))
               }
             } else if (isCharging || pct > prefs.lowBatteryThreshold) {
               lastLowBucket = null
@@ -98,7 +148,7 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
                 lastAnnouncedHourKey = key
                 val h24 = cal.get(Calendar.HOUR_OF_DAY)
                 val h12 = if (h24 % 12 == 0) 12 else h24 % 12
-                speakEnglish("It is $h12 o'clock.")
+                speakNepali("${toNepaliWord(h12)} बज्यो।")
               }
             }
           }
@@ -112,8 +162,12 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
     startForeground(NOTIFICATION_ID, buildForegroundNotification())
     tts = TextToSpeech(applicationContext, this)
 
-    val (_, initialCharging) = readBatterySnapshot()
+    val (initialPct, initialCharging) = readBatterySnapshot()
     lastChargingState = initialCharging
+    lastBatteryPercent = initialPct
+    if (initialCharging && initialPct >= 100) {
+      fullChargeAnnouncedForCycle = true
+    }
 
     val filter =
       IntentFilter().apply {
@@ -123,23 +177,97 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
         addAction(Intent.ACTION_TIME_TICK)
       }
     ContextCompat.registerReceiver(this, systemReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
+    registerConnectivityMonitor()
+  }
+
+  private fun registerConnectivityMonitor() {
+    try {
+      val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+      connectivityManager = cm
+      lastConfirmedOnline = queryOnlineState(cm)
+
+      val cb =
+        object : ConnectivityManager.NetworkCallback() {
+          override fun onAvailable(network: Network) {
+            scheduleConnectivityEvaluation()
+          }
+
+          override fun onLost(network: Network) {
+            scheduleConnectivityEvaluation()
+          }
+
+          override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+            scheduleConnectivityEvaluation()
+          }
+        }
+      networkCallback = cb
+      val req =
+        NetworkRequest.Builder()
+          .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+          .build()
+      cm.registerNetworkCallback(req, cb)
+    } catch (_: Exception) {
+      // Ignore restricted connectivity access on older ROMs
+    }
+  }
+
+  private fun scheduleConnectivityEvaluation() {
+    pendingNetworkRunnable?.let { mainHandler.removeCallbacks(it) }
+    val r = Runnable {
+      val cm = connectivityManager ?: return@Runnable
+      val prefs = getCompanionPrefs(this@BhapumaCompanionService)
+      val nextOnline = queryOnlineState(cm)
+      val prevOnline = lastConfirmedOnline
+      lastConfirmedOnline = nextOnline
+      if (!prefs.aiSetupCompleted || !prefs.backgroundEnabled || !prefs.connectivityAlerts) {
+        return@Runnable
+      }
+      if (prevOnline != null && prevOnline != nextOnline) {
+        if (nextOnline) {
+          speakNepali(INTERNET_CONNECTED_NEPALI)
+        } else {
+          speakNepali(INTERNET_DISCONNECTED_NEPALI)
+        }
+      }
+    }
+    pendingNetworkRunnable = r
+    mainHandler.postDelayed(r, 1200L)
+  }
+
+  private fun queryOnlineState(cm: ConnectivityManager): Boolean {
+    return try {
+      val active = cm.activeNetwork ?: return false
+      val caps = cm.getNetworkCapabilities(active) ?: return false
+      caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    } catch (_: Exception) {
+      false
+    }
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     when (intent?.action) {
       ACTION_SPEAK_TEXT -> {
         val text = intent.getStringExtra(EXTRA_SPEAK_TEXT)?.trim()
-        if (!text.isNullOrEmpty()) speakEnglish(text)
+        val isEnglish = intent.getBooleanExtra(EXTRA_IS_ENGLISH, false)
+        if (!text.isNullOrEmpty()) speakNepali(text, isEnglish)
       }
       ACTION_POWER_EVENT -> {
         val prefs = getCompanionPrefs(this)
         if (prefs.aiSetupCompleted && prefs.backgroundEnabled && prefs.chargerAlerts) {
           val connected = intent.getBooleanExtra(EXTRA_CONNECTED, true)
+          val prev = lastChargingState
           val (pct, _) = readBatterySnapshot()
-          if (connected) {
-            speakEnglish("Charger connected. Battery is at $pct percent.")
-          } else {
-            speakEnglish("Charger disconnected. Battery is at $pct percent.")
+          lastChargingState = connected
+          lastBatteryPercent = pct
+          if (prev != connected) {
+            if (connected) {
+              lastLowBucket = null
+              if (pct >= 100) fullChargeAnnouncedForCycle = true
+              speakNepali(formatChargerConnectedNepali(pct))
+            } else {
+              fullChargeAnnouncedForCycle = false
+              speakNepali(formatChargerDisconnectedNepali(pct))
+            }
           }
         }
       }
@@ -147,13 +275,7 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
         val prefs = getCompanionPrefs(this)
         if (prefs.aiSetupCompleted && prefs.backgroundEnabled && prefs.messageAlerts) {
           val platform = intent.getStringExtra(EXTRA_PLATFORM)?.trim()
-          val msg =
-            if (!platform.isNullOrEmpty()) {
-              "New message arrived on $platform."
-            } else {
-              "New message arrived."
-            }
-          speakEnglish(msg)
+          speakNepali(formatPlatformMessageNepali(platform))
         }
       }
     }
@@ -162,8 +284,9 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
 
   override fun onInit(status: Int) {
     if (status == TextToSpeech.SUCCESS) {
-      tts?.language = Locale.US
-      tts?.setSpeechRate(0.98f)
+      selectBestOfflineNepaliVoice()
+      tts?.setPitch(1.03f)
+      tts?.setSpeechRate(0.91f)
       tts?.setAudioAttributes(
         AudioAttributes.Builder()
           .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -173,24 +296,205 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
       ttsReady = true
       while (pendingSpeech.isNotEmpty()) {
         val next = pendingSpeech.removeFirst()
-        speakNow(next)
+        speakNow(next.text, next.isEnglish)
       }
     }
   }
 
-  private fun speakEnglish(text: String) {
-    if (!ttsReady) {
-      if (pendingSpeech.size < 8) pendingSpeech.addLast(text)
-      return
+  private fun selectVoiceForLanguage(isEnglish: Boolean) {
+    if (isEnglish) {
+      selectBestOfflineEnglishVoice()
+    } else {
+      selectBestOfflineNepaliVoice()
     }
-    speakNow(text)
   }
 
-  private fun speakNow(text: String) {
+  private fun selectBestOfflineEnglishVoice() {
+    val engine = tts ?: return
+    val voices = try {
+      engine.voices?.toList() ?: emptyList()
+    } catch (_: Exception) {
+      emptyList()
+    }
+    val scoreEnglish = { v: Voice ->
+      val lang = v.locale?.toLanguageTag()?.lowercase(Locale.ROOT) ?: ""
+      val baseLang = v.locale?.language?.lowercase(Locale.ROOT) ?: ""
+      if (baseLang != "en" && !lang.startsWith("en")) {
+        0
+      } else {
+        var score = if (lang.startsWith("en-us") || lang.startsWith("en-gb")) 90 else 65
+        if (!v.isNetworkConnectionRequired) score += 40
+        score +=
+          when (v.quality) {
+            Voice.QUALITY_VERY_HIGH -> 25
+            Voice.QUALITY_HIGH -> 18
+            Voice.QUALITY_NORMAL -> 10
+            else -> 0
+          }
+        if (v.name.contains("female", ignoreCase = true) || v.name.contains("-f-", ignoreCase = true)) {
+          score += 6
+        }
+        score
+      }
+    }
+    val best =
+      voices.filter { !it.isNetworkConnectionRequired }.maxByOrNull(scoreEnglish)?.takeIf { scoreEnglish(it) > 0 }
+        ?: voices.maxByOrNull(scoreEnglish)?.takeIf { scoreEnglish(it) > 0 }
+    if (best != null) {
+      engine.voice = best
+    } else {
+      engine.setLanguage(Locale.US)
+    }
+  }
+
+  private fun selectBestOfflineNepaliVoice() {
+    val engine = tts ?: return
+    val voices = try {
+      engine.voices?.toList() ?: emptyList()
+    } catch (_: Exception) {
+      emptyList()
+    }
+
+    val bestVoice: Voice? =
+      voices
+        .filter { !it.isNetworkConnectionRequired }
+        .maxByOrNull { scoreVoice(it) }
+        ?.takeIf { scoreVoice(it) > 0 }
+        ?: voices.maxByOrNull { scoreVoice(it) }?.takeIf { scoreVoice(it) > 0 }
+
+    if (bestVoice != null) {
+      engine.voice = bestVoice
+      return
+    }
+
+    val nepal = Locale("ne", "NP")
+    val neRes = engine.setLanguage(nepal)
+    if (neRes == TextToSpeech.LANG_MISSING_DATA || neRes == TextToSpeech.LANG_NOT_SUPPORTED) {
+      engine.setLanguage(Locale("hi", "IN"))
+    }
+  }
+
+  private fun scoreVoice(v: Voice): Int {
+    val lang = v.locale?.toLanguageTag()?.lowercase(Locale.ROOT) ?: ""
+    val baseLang = v.locale?.language?.lowercase(Locale.ROOT) ?: ""
+    var score =
+      when {
+        baseLang == "ne" || lang.startsWith("ne") -> 100
+        baseLang == "hi" || lang.startsWith("hi") -> 65
+        else -> 0
+      }
+    if (score == 0) return 0
+    if (!v.isNetworkConnectionRequired) score += 40
+    score +=
+      when (v.quality) {
+        Voice.QUALITY_VERY_HIGH -> 25
+        Voice.QUALITY_HIGH -> 18
+        Voice.QUALITY_NORMAL -> 10
+        else -> 0
+      }
+    if (v.name.contains("female", ignoreCase = true) || v.name.contains("-f-", ignoreCase = true)) {
+      score += 6
+    }
+    return score
+  }
+
+  private fun speakNepali(text: String, isEnglish: Boolean = false) {
+    val clean = text.trim()
+    if (clean.isEmpty()) return
+
+    val now = System.currentTimeMillis()
+    if (clean == lastEventMessage && now - lastEventAtMs < 3500L) {
+      return
+    }
+    lastEventMessage = clean
+    lastEventAtMs = now
+
+    if (tryPlayCachedWav(clean)) {
+      return
+    }
+
+    if (!ttsReady) {
+      if (pendingSpeech.size < 8) pendingSpeech.addLast(PendingSpeech(clean, isEnglish))
+      return
+    }
+    speakNow(clean, isEnglish)
+  }
+
+  private fun tryPlayCachedWav(phrase: String): Boolean {
+    val file = cachedFileForPhrase(applicationContext, phrase)
+    if (!file.exists() || file.length() < 64) return false
+    return try {
+      activeMediaPlayer?.release()
+      val mp = MediaPlayer()
+      mp.setAudioAttributes(
+        AudioAttributes.Builder()
+          .setUsage(AudioAttributes.USAGE_MEDIA)
+          .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+          .build()
+      )
+      mp.setDataSource(file.absolutePath)
+      mp.setOnCompletionListener { player ->
+        player.release()
+        if (activeMediaPlayer === player) activeMediaPlayer = null
+      }
+      mp.setOnErrorListener { player, _, _ ->
+        player.release()
+        if (activeMediaPlayer === player) activeMediaPlayer = null
+        false
+      }
+      mp.prepare()
+      mp.start()
+      activeMediaPlayer = mp
+      true
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  private fun speakNow(text: String, isEnglish: Boolean = false) {
+    selectVoiceForLanguage(isEnglish)
+    tts?.setPitch(if (isEnglish) 1.02f else 1.03f)
+    tts?.setSpeechRate(if (isEnglish) 0.96f else 0.92f)
     val params = Bundle().apply {
       putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, android.media.AudioManager.STREAM_MUSIC)
+      putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
     }
-    tts?.speak(text, TextToSpeech.QUEUE_ADD, params, "bhapuma_${System.currentTimeMillis()}")
+    val clauses = splitClauses(text)
+    if (clauses.isEmpty()) return
+
+    for (idx in clauses.indices) {
+      val (clauseText, pauseMs) = clauses[idx]
+      tts?.speak(
+        clauseText,
+        TextToSpeech.QUEUE_ADD,
+        params,
+        "bhapuma_${System.currentTimeMillis()}_$idx"
+      )
+      if (pauseMs > 0 && idx < clauses.lastIndex) {
+        tts?.playSilentUtterance(
+          pauseMs,
+          TextToSpeech.QUEUE_ADD,
+          "bhapuma_pause_${System.currentTimeMillis()}_$idx"
+        )
+      }
+    }
+  }
+
+  private fun splitClauses(text: String): List<Pair<String, Long>> {
+    val out = mutableListOf<Pair<String, Long>>()
+    val regex = Regex("[^।,.!?]+[।,.!?]?")
+    for (match in regex.findAll(text)) {
+      val chunk = match.value.trim()
+      if (chunk.isEmpty()) continue
+      val pause =
+        when {
+          chunk.endsWith(",") -> 165L
+          chunk.endsWith("।") || chunk.endsWith(".") || chunk.endsWith("!") || chunk.endsWith("?") -> 240L
+          else -> 120L
+        }
+      out.add(chunk to pause)
+    }
+    return out
   }
 
   private fun readBatterySnapshot(): Pair<Int, Boolean> {
@@ -213,7 +517,8 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
           "BHAPUMA Companion Alerts",
           NotificationManager.IMPORTANCE_LOW
         ).apply {
-          description = "Free offline battery, hourly clock, and message voice alerts."
+          description =
+            "Free offline Nepali voice alerts for clock, battery, internet status, and messages."
           setShowBadge(false)
         }
       val mgr = getSystemService(NotificationManager::class.java)
@@ -223,8 +528,8 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
 
   private fun buildForegroundNotification() =
     NotificationCompat.Builder(this, CHANNEL_ID)
-      .setContentTitle("BHAPUMA Companion Active")
-      .setContentText("Charger, clock & message voice alerts ready (Offline Free)")
+      .setContentTitle("BHAPUMA अफलाइन भ्वाइस अलर्ट")
+      .setContentText("ब्याट्री, घडी र इन्टरनेट नेपाली भ्वाइस अलर्ट सक्रिय छ (माइक आवश्यक छैन)")
       .setSmallIcon(R.drawable.ic_launcher_roshni)
       .setOngoing(true)
       .setContentIntent(
@@ -238,9 +543,15 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
       .build()
 
   override fun onDestroy() {
+    pendingNetworkRunnable?.let { mainHandler.removeCallbacks(it) }
+    try {
+      networkCallback?.let { connectivityManager?.unregisterNetworkCallback(it) }
+    } catch (_: Exception) {}
     try {
       unregisterReceiver(systemReceiver)
     } catch (_: Exception) {}
+    activeMediaPlayer?.release()
+    activeMediaPlayer = null
     tts?.stop()
     tts?.shutdown()
     super.onDestroy()
@@ -252,9 +563,11 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
     val aiSetupCompleted: Boolean,
     val backgroundEnabled: Boolean,
     val chargerAlerts: Boolean,
+    val batteryFullAlerts: Boolean,
     val lowBatteryAlerts: Boolean,
     val lowBatteryThreshold: Int,
     val hourlyTimeAlerts: Boolean,
+    val connectivityAlerts: Boolean,
     val messageAlerts: Boolean,
   )
 
@@ -267,8 +580,83 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
     const val ACTION_POWER_EVENT = "com.bhapuma.roshni.ACTION_POWER_EVENT"
     const val ACTION_PLATFORM_MESSAGE = "com.bhapuma.roshni.ACTION_PLATFORM_MESSAGE"
     const val EXTRA_SPEAK_TEXT = "extra_speak_text"
+    const val EXTRA_IS_ENGLISH = "extra_is_english"
     const val EXTRA_CONNECTED = "extra_connected"
     const val EXTRA_PLATFORM = "extra_platform"
+
+    private const val BATTERY_FULL_NEPALI = "मोबाइलको चार्ज पूरा भयो।"
+    private const val INTERNET_CONNECTED_NEPALI = "इन्टरनेट जडान भयो।"
+    private const val INTERNET_DISCONNECTED_NEPALI = "इन्टरनेट जडान छैन।"
+
+    private val NEPALI_WORDS =
+      arrayOf(
+        "शून्य", "एक", "दुई", "तीन", "चार", "पाँच", "छ", "सात", "आठ", "नौ",
+        "दस", "एघार", "बाह्र", "तेह्र", "चौध", "पन्ध्र", "सोह्र", "सत्र", "अठार", "उन्नाइस",
+        "बीस", "एक्काइस", "बाइस", "तेइस", "चौबीस", "पच्चीस", "छब्बीस", "सत्ताइस", "अठ्ठाइस", "उनान्तीस",
+        "तीस", "एकतीस", "बत्तीस", "तेत्तीस", "चौँतीस", "पैंतीस", "छत्तीस", "सैंतीस", "अठतीस", "उनान्चालीस",
+        "चालीस", "एकचालीस", "बयालीस", "त्रिचालीस", "चवालीस", "पैंतालीस", "छयालीस", "सतचालीस", "अठचालीस", "उनान्चास",
+        "पचास", "एकाउन्न", "बाउन्न", "त्रिपन्न", "चउन्न", "पचपन्न", "छपन्न", "सन्ताउन्न", "अन्ठाउन्न", "उनान्साठी",
+        "साठी", "एकसट्ठी", "बयसट्ठी", "त्रिसट्ठी", "चौँसट्ठी", "पैंसट्ठी", "छयसट्ठी", "सतसट्ठी", "अठसट्ठी", "उनान्सत्तर",
+        "सत्तरी", "एकहत्तर", "बहत्तर", "त्रिहत्तर", "चौरहत्तर", "पचहत्तर", "छयहत्तर", "सतहत्तर", "अठहत्तर", "उनासी",
+        "अस्सी", "एकासी", "बयासी", "त्रियासी", "चौरासी", "पचासी", "छयासी", "सतासी", "अठासी", "उनानब्बे",
+        "नब्बे", "एकानब्बे", "बयानब्बे", "त्रियानब्बे", "चौरानब्बे", "पन्चानब्बे", "छयानब्बे", "सन्तानब्बे", "अन्ठानब्बे", "उनान्सय",
+        "सय",
+      )
+
+    fun toNepaliWord(value: Int): String {
+      val clamped = value.coerceIn(0, 100)
+      return NEPALI_WORDS[clamped]
+    }
+
+    fun formatChargerConnectedNepali(percent: Int): String {
+      if (percent >= 100) return BATTERY_FULL_NEPALI
+      return "मोबाइल चार्ज हुँदैछ। अहिले ब्याट्री ${toNepaliWord(percent)} प्रतिशत छ।"
+    }
+
+    fun formatChargerDisconnectedNepali(percent: Int): String {
+      return "चार्जर निकालियो। अहिले ब्याट्री ${toNepaliWord(percent)} प्रतिशत छ।"
+    }
+
+    fun formatLowBatteryNepali(percent: Int): String {
+      return "मोबाइलको ब्याट्री कम भयो, ${toNepaliWord(percent)} प्रतिशत मात्र बाँकी छ। कृपया चार्जर जोड्नुहोला।"
+    }
+
+    fun formatPlatformMessageNepali(platform: String?): String {
+      val cleaned = platform?.trim().orEmpty()
+      if (cleaned.isEmpty()) return "नयाँ सन्देश आएको छ।"
+      val localized =
+        when (cleaned.lowercase(Locale.ROOT)) {
+          "whatsapp", "whatsapp business" -> "व्हाट्सएप"
+          "messenger", "messenger lite" -> "मेसेन्जर"
+          "facebook" -> "फेसबुक"
+          "instagram" -> "इन्स्टाग्राम"
+          "telegram" -> "टेलिग्राम"
+          "viber" -> "भाइबर"
+          "gmail" -> "जिमेल"
+          "messages", "sms" -> "मेसेज"
+          else -> cleaned
+        }
+      return "${localized}मा नयाँ सन्देश आएको छ।"
+    }
+
+    private fun cachedFileForPhrase(context: Context, phrase: String): File {
+      val dir = File(context.filesDir, "offline_voice_cache")
+      if (!dir.exists()) dir.mkdirs()
+      val digest = MessageDigest.getInstance("SHA-256").digest(phrase.toByteArray(Charsets.UTF_8))
+      val hex = digest.joinToString("") { "%02x".format(it) }.take(24)
+      return File(dir, "$hex.wav")
+    }
+
+    fun saveCachedVoiceClip(context: Context, phrase: String, audioDataUrl: String) {
+      val commaIdx = audioDataUrl.indexOf(',')
+      if (commaIdx == -1 || !audioDataUrl.startsWith("data:audio/")) return
+      try {
+        val bytes = Base64.decode(audioDataUrl.substring(commaIdx + 1), Base64.DEFAULT)
+        if (bytes.size > 44) {
+          cachedFileForPhrase(context, phrase.trim()).writeBytes(bytes)
+        }
+      } catch (_: Exception) {}
+    }
 
     fun saveCompanionPrefsJson(context: Context, jsonStr: String) {
       try {
@@ -277,9 +665,11 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
           putBoolean("aiSetupCompleted", obj.optBoolean("aiSetupCompleted", false))
           putBoolean("backgroundEnabled", obj.optBoolean("backgroundCompanionEnabled", true))
           putBoolean("chargerAlerts", obj.optBoolean("chargerVoiceAlerts", true))
+          putBoolean("batteryFullAlerts", obj.optBoolean("batteryFullAlerts", true))
           putBoolean("lowBatteryAlerts", obj.optBoolean("lowBatteryAlerts", true))
           putInt("lowBatteryThreshold", obj.optInt("lowBatteryThreshold", 20))
           putBoolean("hourlyTimeAlerts", obj.optBoolean("hourlyTimeAlerts", true))
+          putBoolean("connectivityAlerts", obj.optBoolean("connectivityAlerts", true))
           putBoolean("messageAlerts", obj.optBoolean("messageArrivalAlerts", true))
           apply()
         }
@@ -292,9 +682,11 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
         aiSetupCompleted = sp.getBoolean("aiSetupCompleted", false),
         backgroundEnabled = sp.getBoolean("backgroundEnabled", true),
         chargerAlerts = sp.getBoolean("chargerAlerts", true),
+        batteryFullAlerts = sp.getBoolean("batteryFullAlerts", true),
         lowBatteryAlerts = sp.getBoolean("lowBatteryAlerts", true),
         lowBatteryThreshold = sp.getInt("lowBatteryThreshold", 20),
         hourlyTimeAlerts = sp.getBoolean("hourlyTimeAlerts", true),
+        connectivityAlerts = sp.getBoolean("connectivityAlerts", true),
         messageAlerts = sp.getBoolean("messageAlerts", true),
       )
     }
@@ -308,11 +700,12 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
       } catch (_: Exception) {}
     }
 
-    fun speakDirect(context: Context, text: String) {
+    fun speakDirect(context: Context, text: String, isEnglish: Boolean = false) {
       val svcIntent =
         Intent(context, BhapumaCompanionService::class.java).apply {
           action = ACTION_SPEAK_TEXT
           putExtra(EXTRA_SPEAK_TEXT, text)
+          putExtra(EXTRA_IS_ENGLISH, isEnglish)
         }
       try {
         ContextCompat.startForegroundService(context, svcIntent)

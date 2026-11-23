@@ -64,9 +64,18 @@ test('offline voice/chat handles time, battery, math, and still locks subscripti
     prompt: 'Create a React website',
     assistantName: 'ROSHNI',
     userName: 'Boss',
-    hasActiveSubscription: true,
+    hasActiveSubscription: false,
     hasPremiumFeaturesAccess: false,
   });
   assert.equal(lockedStudio.gate, 'PREMIUM_REQUIRED');
-  assert.match(lockedStudio.text, /License Key/i);
+  assert.match(lockedStudio.text, /Subscription Plan|License Key/i);
+
+  const unlockedForSubscriber = buildOfflineAssistantReply({
+    prompt: 'Create a React website',
+    assistantName: 'ROSHNI',
+    userName: 'Boss',
+    hasActiveSubscription: true,
+    hasPremiumFeaturesAccess: false,
+  });
+  assert.equal(unlockedForSubscriber.gate, undefined);
 });
