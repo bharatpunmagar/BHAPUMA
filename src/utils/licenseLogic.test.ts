@@ -7,6 +7,7 @@ import {
   computeAdminRevenue,
   computeRemainingDays,
   computeSubscriptionTransition,
+  buildOfflineFallbackEntitlement,
   DEFAULT_APP_LOGO_URL,
   DEFAULT_BRANDING,
   DEFAULT_PAYMENT_SETTINGS,
@@ -550,6 +551,24 @@ test('One Key = One Device permanently binds first account + device and blocks s
     'expired'
   );
 });
+
+test('buildOfflineFallbackEntitlement provides safe Free Trial, official QR, and BHAPUMA branding offline', () => {
+  const ent = buildOfflineFallbackEntitlement({ trialUsedSeconds: 120 });
+  assert.equal(ent.canUseAi, true);
+  assert.equal(ent.accessReason, 'free_trial');
+  assert.equal(ent.hasActiveSubscription, false);
+  assert.equal(ent.hasPremiumFeaturesAccess, false);
+  assert.equal(ent.isAdmin, false);
+  assert.equal(ent.trial.remainingSeconds, 480);
+  assert.equal(ent.branding.logoUrl, DEFAULT_APP_LOGO_URL);
+  assert.equal(ent.paymentSettings.qrImageUrl, OFFICIAL_PAYMENT_QR_URL);
+  assert.ok(ent.plans.length >= 6);
+
+  const exhausted = buildOfflineFallbackEntitlement({ trialUsedSeconds: 600 });
+  assert.equal(exhausted.canUseAi, false);
+  assert.equal(exhausted.accessReason, 'trial_exhausted');
+});
+
 
 
 

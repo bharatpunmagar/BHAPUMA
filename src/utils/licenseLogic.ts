@@ -2,6 +2,7 @@ import type {
   AdminRevenueSummary,
   BrandingConfig,
   DailyTrialStatus,
+  EntitlementState,
   LicenseRecord,
   PaymentSettingsConfig,
   PaymentVerificationRequest,
@@ -717,3 +718,58 @@ export function hasAllFeaturesAccess(params: {
   );
   return activeLic || activeSub || Boolean(params.legacyPremiumAccess);
 }
+
+export function buildOfflineFallbackEntitlement(params?: {
+  trialUsedSeconds?: number;
+  dateKey?: string;
+  deviceHash?: string;
+}): EntitlementState {
+  const dateKey = params?.dateKey || getKathmanduDateKey();
+  const used = Math.max(
+    0,
+    Math.min(DAILY_FREE_TRIAL_SECONDS, Math.floor(params?.trialUsedSeconds ?? 0))
+  );
+  const remaining = Math.max(0, DAILY_FREE_TRIAL_SECONDS - used);
+  const isExhausted = remaining <= 0;
+  return {
+    canUseAi: !isExhausted,
+    accessReason: isExhausted ? 'trial_exhausted' : 'free_trial',
+    hasActiveSubscription: false,
+    deviceHash: params?.deviceHash || 'offline-device',
+    trial: {
+      dateKey,
+      limitSeconds: DAILY_FREE_TRIAL_SECONDS,
+      voiceSeconds: used,
+      textSeconds: 0,
+      totalUsedSeconds: used,
+      remainingSeconds: remaining,
+      isExhausted,
+      formattedRemaining: formatSecondsClock(remaining),
+    },
+    subscriptionStatus: {
+      status: 'not_purchased',
+      planId: '',
+      planName: 'Free Voice & Chat (10 min/day)',
+      priceNpr: 0,
+      activatedAtIso: '',
+      expiresAtIso: '',
+      isLifetime: false,
+      remainingDays: null,
+    },
+    premiumFeaturesStatus: {
+      hasAccess: false,
+      purchaseStatus: 'not_purchased',
+      pricePaidNpr: null,
+      unlockedAtIso: '',
+    },
+    hasPremiumFeaturesAccess: false,
+    activeLicense: null,
+    plans: DEFAULT_SUBSCRIPTION_PLANS.map((p) => ({ ...p })),
+    premiumPackage: { ...DEFAULT_PREMIUM_PACKAGE },
+    branding: { ...DEFAULT_BRANDING },
+    paymentSettings: { ...DEFAULT_PAYMENT_SETTINGS },
+    isAdmin: false,
+    role: 'user',
+  };
+}
+

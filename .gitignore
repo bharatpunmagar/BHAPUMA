@@ -12,3 +12,4 @@ android/local.properties
 *.jks
 *.keystore
 .roshni-data/
+android/app/src/main/assets/web/

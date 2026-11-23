@@ -10,6 +10,7 @@ import {
 } from './data/presets';
 import type { EntitlementState } from './types/license';
 import {
+  buildOfflineFallbackEntitlement,
   canShowSuperAdminPanel,
   formatNprPrice,
   isSubscriptionOnlyView,
@@ -67,6 +68,7 @@ import {
 import {
   buildOfflineAssistantReply,
   consumeLocalOfflineTrialSeconds,
+  loadOfflineTrialBucket,
   syncOfflineTrialFromServer,
 } from './utils/offlineAssistant';
 import { EdgeLightingOverlay } from './components/EdgeLightingOverlay';
@@ -185,7 +187,20 @@ export default function App() {
   const studioCommandHandlerRef = useRef<(cmd: string, source?: 'voice' | 'text') => void>(() => {});
 
   const refreshEntitlement = useCallback(async () => {
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    const applyOfflineFallback = () => {
+      const bucket = loadOfflineTrialBucket();
+      setEntitlement((prev) =>
+        prev ??
+        buildOfflineFallbackEntitlement({
+          trialUsedSeconds: bucket.usedSeconds,
+          dateKey: bucket.dateKey,
+        })
+      );
+    };
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      applyOfflineFallback();
+      return;
+    }
     try {
       const next = await fetchEntitlement();
       setEntitlement(next);
@@ -193,7 +208,7 @@ export default function App() {
         syncOfflineTrialFromServer(next.trial.totalUsedSeconds, next.trial.dateKey);
       }
     } catch {
-      // ignore transient offline checks
+      applyOfflineFallback();
     }
   }, []);
 
@@ -489,6 +504,9 @@ export default function App() {
             aiGender: settings.aiGender || 'female',
           }),
         });
+        if (!res.ok && res.status === 404) {
+          throw new Error('OFFLINE_MODE');
+        }
         const data = await res.json();
         if (data?.entitlement) {
           setEntitlement(data.entitlement);
@@ -604,6 +622,9 @@ export default function App() {
             aiGender: settings.aiGender || 'female',
           }),
         });
+        if (!res.ok && res.status === 404) {
+          throw new Error('OFFLINE_MODE');
+        }
         const data = await res.json();
         if (data?.entitlement) {
           setEntitlement(data.entitlement);

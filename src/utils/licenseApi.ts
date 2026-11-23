@@ -56,7 +56,14 @@ export async function recordTrialHeartbeat(
     credentials: 'include',
     body: JSON.stringify({ mode, deltaSeconds }),
   });
-  return res.json();
+  if (!res.ok && res.status !== 402) {
+    return null;
+  }
+  const data = await res.json().catch(() => null);
+  if (!data || typeof data.canUseAi !== 'boolean' || !data.trial) {
+    return null;
+  }
+  return data;
 }
 
 export async function activateLicenseKeyApi(params: {

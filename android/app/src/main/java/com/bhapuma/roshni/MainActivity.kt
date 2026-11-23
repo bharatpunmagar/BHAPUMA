@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -19,6 +20,7 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -26,12 +28,21 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import java.io.ByteArrayInputStream
+import java.net.HttpURLConnection
+import java.net.URL
 
 class MainActivity : AppCompatActivity() {
+
+  companion object {
+    private const val LOCAL_APP_HOST = "bhapuma.app.local"
+    private const val LOCAL_APP_URL = "https://bhapuma.app.local/index.html"
+  }
 
   private lateinit var webView: WebView
   private var filePathCallback: ValueCallback<Array<Uri>>? = null
   private var pendingWebPermissionRequest: PermissionRequest? = null
+  private var fallbackToLocalTriggered = false
 
   private val companionPermissionLauncher =
     registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -92,6 +103,7 @@ class MainActivity : AppCompatActivity() {
     enforceMediaAudioStream()
 
     webView = WebView(this)
+    webView.setBackgroundColor(Color.parseColor("#0A1020"))
     setContentView(webView)
 
     val settings = webView.settings
@@ -110,10 +122,82 @@ class MainActivity : AppCompatActivity() {
 
     webView.webViewClient =
       object : WebViewClient() {
+        override fun shouldInterceptRequest(
+          view: WebView?,
+          request: WebResourceRequest?
+        ): WebResourceResponse? {
+          val url = request?.url ?: return null
+          if (!url.host.equals(LOCAL_APP_HOST, ignoreCase = true)) {
+            return null
+          }
+          val rawPath = (url.encodedPath ?: "/").trimStart('/')
+          val relPath = if (rawPath.isEmpty()) "index.html" else rawPath
+          if (relPath.contains("..")) {
+            return WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+          }
+          if (relPath.startsWith("api/")) {
+            val body = "{\"offline\":true}".toByteArray(Charsets.UTF_8)
+            return WebResourceResponse(
+              "application/json",
+              "UTF-8",
+              404,
+              "Offline Local Mode",
+              mapOf("Access-Control-Allow-Origin" to "*"),
+              ByteArrayInputStream(body)
+            )
+          }
+
+          val headers = mapOf(
+            "Access-Control-Allow-Origin" to "*",
+            "Cache-Control" to "no-cache"
+          )
+          val assetStream =
+            try {
+              assets.open("web/$relPath")
+            } catch (_: Exception) {
+              val hasExt = relPath.substringAfterLast('/', relPath).contains('.')
+              if (!hasExt) {
+                try {
+                  assets.open("web/index.html")
+                } catch (_: Exception) {
+                  null
+                }
+              } else {
+                null
+              }
+            }
+
+          if (assetStream == null) {
+            return WebResourceResponse(
+              "text/plain",
+              "UTF-8",
+              404,
+              "Not Found",
+              headers,
+              ByteArrayInputStream(ByteArray(0))
+            )
+          }
+
+          val effectivePath =
+            if (!relPath.substringAfterLast('/', relPath).contains('.')) "index.html" else relPath
+          return WebResourceResponse(
+            guessMimeType(effectivePath),
+            "UTF-8",
+            200,
+            "OK",
+            headers,
+            assetStream
+          )
+        }
+
         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
           val uri = request?.url ?: return false
           val scheme = uri.scheme?.lowercase() ?: ""
           val host = uri.host?.lowercase() ?: ""
+
+          if (host == LOCAL_APP_HOST) {
+            return false
+          }
 
           val isExternalAction =
             scheme == "tel" ||
@@ -137,29 +221,31 @@ class MainActivity : AppCompatActivity() {
           return false
         }
 
+        override fun onReceivedHttpError(
+          view: WebView?,
+          request: WebResourceRequest?,
+          errorResponse: WebResourceResponse?
+        ) {
+          val status = errorResponse?.statusCode ?: 200
+          if (
+            request?.isForMainFrame == true &&
+              status >= 400 &&
+              !request.url?.host.equals(LOCAL_APP_HOST, ignoreCase = true)
+          ) {
+            fallbackToLocalAppOrOfflineHtml(view)
+          }
+        }
+
         override fun onReceivedError(
           view: WebView?,
           request: WebResourceRequest?,
           error: WebResourceError?
         ) {
-          if (request?.isForMainFrame == true) {
-            val retryUrl = BuildConfig.ROSHNI_APP_URL
-            val offlineHtml =
-              """
-              <!doctype html>
-              <html>
-              <body style="margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:sans-serif;background:#e2ebf8;color:#0f172a;padding:24px;text-align:center;">
-                <h2 style="margin-bottom:8px;">BHAPUMA</h2>
-                <p style="font-size:14px;color:#475569;max-width:300px;margin-bottom:20px;">
-                  इन्टरनेट जडान छैन। अफलाइन ब्याट्री, समय र सिस्टम भ्वाइस अलर्ट चलिरहेका छन्। अनलाइन भएपछि तल थिच्नुहोस्।
-                </p>
-                <a href="$retryUrl" style="background:#2563eb;color:#fff;padding:12px 24px;border-radius:999px;text-decoration:none;font-weight:bold;">
-                  पुनः खोल्नुहोस् (Retry BHAPUMA)
-                </a>
-              </body>
-              </html>
-              """.trimIndent()
-            view?.loadDataWithBaseURL(null, offlineHtml, "text/html", "UTF-8", null)
+          if (
+            request?.isForMainFrame == true &&
+              !request.url?.host.equals(LOCAL_APP_HOST, ignoreCase = true)
+          ) {
+            fallbackToLocalAppOrOfflineHtml(view)
           }
         }
       }
@@ -248,7 +334,109 @@ class MainActivity : AppCompatActivity() {
 
     // Only start background companion service if setup is already completed (never nag permissions on launch)
     BhapumaCompanionService.startServiceSafe(this)
-    webView.loadUrl(BuildConfig.ROSHNI_APP_URL)
+    launchBestEntryUrl()
+  }
+
+  private fun hasBundledWebApp(): Boolean {
+    return try {
+      assets.list("web")?.contains("index.html") == true
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  private fun fallbackToLocalAppOrOfflineHtml(view: WebView?) {
+    if (fallbackToLocalTriggered) return
+    fallbackToLocalTriggered = true
+    if (hasBundledWebApp()) {
+      view?.post { view.loadUrl(LOCAL_APP_URL) }
+      return
+    }
+    val retryUrl = BuildConfig.ROSHNI_APP_URL
+    val offlineHtml =
+      """
+      <!doctype html>
+      <html>
+      <body style="margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:sans-serif;background:#0a1020;color:#ffffff;padding:24px;text-align:center;">
+        <h2 style="margin-bottom:8px;">BHAPUMA</h2>
+        <p style="font-size:14px;color:#cbd5e1;max-width:300px;margin-bottom:20px;">
+          इन्टरनेट जडान छैन वा सर्भर उपलब्ध छैन। अफलाइन भ्वाइस अलर्ट चलिरहेका छन्।
+        </p>
+        <a href="$retryUrl" style="background:#2563eb;color:#fff;padding:12px 24px;border-radius:999px;text-decoration:none;font-weight:bold;">
+          पुनः खोल्नुहोस् (Retry BHAPUMA)
+        </a>
+      </body>
+      </html>
+      """.trimIndent()
+    view?.loadDataWithBaseURL(null, offlineHtml, "text/html", "UTF-8", null)
+  }
+
+  private fun launchBestEntryUrl() {
+    val bundledReady = hasBundledWebApp()
+    if (!isNetworkAvailable()) {
+      if (bundledReady) {
+        webView.loadUrl(LOCAL_APP_URL)
+      } else {
+        webView.loadUrl(BuildConfig.ROSHNI_APP_URL)
+      }
+      return
+    }
+    val remoteBase = BuildConfig.ROSHNI_APP_URL.trimEnd('/')
+    Thread {
+      val remoteLive = checkRemoteServerAvailable(remoteBase)
+      runOnUiThread {
+        if (!isFinishing && !isDestroyed) {
+          if (remoteLive || !bundledReady) {
+            webView.loadUrl(BuildConfig.ROSHNI_APP_URL)
+          } else {
+            webView.loadUrl(LOCAL_APP_URL)
+          }
+        }
+      }
+    }.apply {
+      isDaemon = true
+      start()
+    }
+  }
+
+  private fun checkRemoteServerAvailable(baseUrl: String): Boolean {
+    return try {
+      val conn = (URL("$baseUrl/api/health").openConnection() as HttpURLConnection).apply {
+        connectTimeout = 2200
+        readTimeout = 2200
+        requestMethod = "GET"
+        instanceFollowRedirects = true
+      }
+      val code = conn.responseCode
+      val body =
+        if (code == 200) {
+          conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } else {
+          ""
+        }
+      conn.disconnect()
+      code == 200 && body.contains("\"brand\":\"BHAPUMA\"")
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  private fun guessMimeType(path: String): String {
+    val ext = path.substringAfterLast('.', "").lowercase()
+    return when (ext) {
+      "html", "htm" -> "text/html"
+      "js", "mjs" -> "application/javascript"
+      "css" -> "text/css"
+      "json", "webmanifest" -> "application/json"
+      "png" -> "image/png"
+      "jpg", "jpeg" -> "image/jpeg"
+      "webp" -> "image/webp"
+      "svg" -> "image/svg+xml"
+      "woff2" -> "font/woff2"
+      "woff" -> "font/woff"
+      "ico" -> "image/x-icon"
+      else -> "application/octet-stream"
+    }
   }
 
   private fun isNetworkAvailable(): Boolean {

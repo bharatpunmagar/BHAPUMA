@@ -41,6 +41,19 @@ jobs:
           npm run lint
           npm run build
 
+      - name: Bundle built web app into Android APK assets
+        run: |
+          rm -rf android/app/src/main/assets/web
+          mkdir -p android/app/src/main/assets/web
+          cp -r dist/* android/app/src/main/assets/web/
+          if [ -d android/app/src/main/assets/web/assets/aistudio ]; then
+            find android/app/src/main/assets/web/assets/aistudio -type f \
+              ! -name 'file_00000000f4448211968ddbb824714066_13770536.png' \
+              ! -name 'file_0000000021e082118a132b68ad36aef7_8dcab798.png' \
+              ! -name '20261104_003252_c78fd2ab.jpg' \
+              -delete
+          fi
+
       - name: Setup JDK 17
         uses: actions/setup-java@v5
         with:
