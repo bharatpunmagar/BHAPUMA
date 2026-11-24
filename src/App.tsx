@@ -71,6 +71,7 @@ import {
   loadOfflineTrialBucket,
   syncOfflineTrialFromServer,
 } from './utils/offlineAssistant';
+import { resolveApiUrl } from './utils/serverConnection';
 import { EdgeLightingOverlay } from './components/EdgeLightingOverlay';
 import { OfflineIndicator } from './components/PWAStatusUI';
 import { NavigationChrome } from './components/NavigationChrome';
@@ -171,6 +172,8 @@ export default function App() {
     'Voice commands stay active until you explicitly stop ROSHNI.',
   ]);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [entitlement, setEntitlement] = useState<EntitlementState | null>(null);
   const [showLaunchSplash, setShowLaunchSplash] = useState(true);
 
@@ -215,11 +218,35 @@ export default function App() {
   useEffect(() => {
     const unsub = subscribeToAuth((u) => {
       setFirebaseUser(u);
+      if (u) setAuthError(null);
       void refreshEntitlement();
     });
     void refreshEntitlement();
     return unsub;
   }, [refreshEntitlement]);
+
+  const handleSignInGoogle = useCallback(async () => {
+    if (authBusy) return;
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      const user = await signInWithGoogle();
+      if (user?.email) {
+        setNotifications((prev) => [`Signed in as ${user.email}`, ...prev.slice(0, 9)]);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Google Sign-In असफल भयो।';
+      setAuthError(msg);
+      setNotifications((prev) => [msg, ...prev.slice(0, 9)]);
+    } finally {
+      setAuthBusy(false);
+    }
+  }, [authBusy]);
+
+  const handleSignOutGoogle = useCallback(async () => {
+    setAuthError(null);
+    await signOutGoogle().catch(() => {});
+  }, []);
 
   const canAccessSuperAdmin = canShowSuperAdminPanel({
     user: firebaseUser,
@@ -488,7 +515,7 @@ export default function App() {
           throw new Error('OFFLINE_MODE');
         }
         const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
-        const res = await fetch('/api/ai/chat', {
+        const res = await fetch(resolveApiUrl('/api/ai/chat'), {
           method: 'POST',
           headers,
           credentials: 'include',
@@ -606,7 +633,7 @@ export default function App() {
           throw new Error('OFFLINE_MODE');
         }
         const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
-        const res = await fetch('/api/ai/voice-turn', {
+        const res = await fetch(resolveApiUrl('/api/ai/voice-turn'), {
           method: 'POST',
           headers,
           credentials: 'include',
@@ -706,7 +733,7 @@ export default function App() {
           return;
         }
         const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
-        const res = await fetch('/api/ai/voice-audio-turn', {
+        const res = await fetch(resolveApiUrl('/api/ai/voice-audio-turn'), {
           method: 'POST',
           headers,
           credentials: 'include',
@@ -1388,6 +1415,10 @@ export default function App() {
       {!showLaunchSplash && !settings.aiSetupCompleted && (
         <AiPersonalizationModal
           initialSettings={settings}
+          userEmail={firebaseUser?.email ?? null}
+          authBusy={authBusy}
+          authError={authError}
+          onSignInGoogle={handleSignInGoogle}
           onComplete={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
         />
       )}
@@ -1401,8 +1432,10 @@ export default function App() {
         entitlement={entitlement}
         showSuperAdminMenu={canAccessSuperAdmin}
         userEmail={firebaseUser?.email ?? null}
-        onSignInGoogle={() => void signInWithGoogle().catch(() => {})}
-        onSignOutGoogle={() => void signOutGoogle().catch(() => {})}
+        authBusy={authBusy}
+        authError={authError}
+        onSignInGoogle={() => void handleSignInGoogle()}
+        onSignOutGoogle={() => void handleSignOutGoogle()}
         onNavigate={(v) => openView(v)}
         onToggleAssistant={toggleAssistant}
       />

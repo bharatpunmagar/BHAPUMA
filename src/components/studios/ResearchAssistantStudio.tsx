@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ExternalLink, Globe, Search } from 'lucide-react';
 import type { SavedCreation, StudioMeta } from '../../types/roshni';
 import { buildAuthHeaders } from '../../utils/licenseApi';
+import { resolveApiUrl } from '../../utils/serverConnection';
 import { StudioShell } from '../StudioShell';
 
 interface ResearchSource {
@@ -58,7 +59,7 @@ export function ResearchAssistantStudio({
         .filter((s) => /^https?:\/\//i.test(s));
 
       const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
-      const res = await fetch('/api/ai/research', {
+      const res = await fetch(resolveApiUrl('/api/ai/research'), {
         method: 'POST',
         headers,
         credentials: 'include',

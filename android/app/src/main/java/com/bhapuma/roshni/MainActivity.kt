@@ -3,6 +3,7 @@ package com.bhapuma.roshni
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.Dialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -12,7 +13,11 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Message
 import android.provider.Settings
+import android.view.Gravity
+import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
@@ -24,6 +29,9 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -35,14 +43,27 @@ import java.net.URL
 class MainActivity : AppCompatActivity() {
 
   companion object {
-    private const val LOCAL_APP_HOST = "bhapuma.app.local"
-    private const val LOCAL_APP_URL = "https://bhapuma.app.local/index.html"
+    private const val LOCAL_APP_HOST = "gen-lang-client-0825023916.firebaseapp.com"
+    private const val LEGACY_LOCAL_APP_HOST = "bhapuma.app.local"
+    private const val LOCAL_APP_URL = "https://gen-lang-client-0825023916.firebaseapp.com/index.html"
+    private const val COMPANION_PREFS_NAME = "bhapuma_companion_prefs"
+    private const val KEY_CUSTOM_SERVER_URL = "customServerUrl"
+
+    fun buildCleanUserAgent(rawUa: String): String {
+      val stripped = rawUa
+        .replace("; wv)", ")")
+        .replace("; wv", "")
+        .replace(" wv ", " ")
+        .trim()
+      return if (stripped.contains("ROSHNI-BHAPUMA")) stripped else "$stripped ROSHNI-BHAPUMA/5.3.0"
+    }
   }
 
   private lateinit var webView: WebView
   private var filePathCallback: ValueCallback<Array<Uri>>? = null
   private var pendingWebPermissionRequest: PermissionRequest? = null
   private var fallbackToLocalTriggered = false
+  private var activeAuthDialog: Dialog? = null
 
   private val companionPermissionLauncher =
     registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -96,6 +117,16 @@ class MainActivity : AppCompatActivity() {
       callback.onReceiveValue(uris)
     }
 
+  private fun isBundledAppUri(url: Uri?): Boolean {
+    url ?: return false
+    val scheme = url.scheme?.lowercase() ?: ""
+    val host = url.host?.lowercase() ?: ""
+    val port = url.port
+    if (host == LEGACY_LOCAL_APP_HOST) return true
+    if (scheme == "https" && host == LOCAL_APP_HOST) return true
+    return scheme == "https" && host == "localhost" && (port == -1 || port == 443)
+  }
+
   @SuppressLint("SetJavaScriptEnabled")
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -106,6 +137,9 @@ class MainActivity : AppCompatActivity() {
     webView.setBackgroundColor(Color.parseColor("#0A1020"))
     setContentView(webView)
 
+    CookieManager.getInstance().setAcceptCookie(true)
+    CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+
     val settings = webView.settings
     settings.javaScriptEnabled = true
     settings.domStorageEnabled = true
@@ -113,10 +147,12 @@ class MainActivity : AppCompatActivity() {
     settings.allowFileAccess = true
     settings.mediaPlaybackRequiresUserGesture = false
     settings.setGeolocationEnabled(true)
+    settings.setSupportMultipleWindows(true)
+    settings.javaScriptCanOpenWindowsAutomatically = true
     settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
     settings.cacheMode =
       if (isNetworkAvailable()) WebSettings.LOAD_DEFAULT else WebSettings.LOAD_CACHE_ELSE_NETWORK
-    settings.userAgentString = "${settings.userAgentString} ROSHNI-BHAPUMA/5.3.0"
+    settings.userAgentString = buildCleanUserAgent(settings.userAgentString ?: "")
 
     webView.addJavascriptInterface(BhapumaJsBridge(), "BhapumaNativeBridge")
 
@@ -127,10 +163,14 @@ class MainActivity : AppCompatActivity() {
           request: WebResourceRequest?
         ): WebResourceResponse? {
           val url = request?.url ?: return null
-          if (!url.host.equals(LOCAL_APP_HOST, ignoreCase = true)) {
+          if (!isBundledAppUri(url)) {
             return null
           }
           val rawPath = (url.encodedPath ?: "/").trimStart('/')
+          // Always pass Firebase Auth & Hosting internal routes (/__, /__/auth/*) directly to Google
+          if (rawPath.startsWith("__/")) {
+            return null
+          }
           val relPath = if (rawPath.isEmpty()) "index.html" else rawPath
           if (relPath.contains("..")) {
             return WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
@@ -195,7 +235,7 @@ class MainActivity : AppCompatActivity() {
           val scheme = uri.scheme?.lowercase() ?: ""
           val host = uri.host?.lowercase() ?: ""
 
-          if (host == LOCAL_APP_HOST) {
+          if (isBundledAppUri(uri)) {
             return false
           }
 
@@ -230,7 +270,7 @@ class MainActivity : AppCompatActivity() {
           if (
             request?.isForMainFrame == true &&
               status >= 400 &&
-              !request.url?.host.equals(LOCAL_APP_HOST, ignoreCase = true)
+              !isBundledAppUri(request.url)
           ) {
             fallbackToLocalAppOrOfflineHtml(view)
           }
@@ -243,7 +283,7 @@ class MainActivity : AppCompatActivity() {
         ) {
           if (
             request?.isForMainFrame == true &&
-              !request.url?.host.equals(LOCAL_APP_HOST, ignoreCase = true)
+              !isBundledAppUri(request.url)
           ) {
             fallbackToLocalAppOrOfflineHtml(view)
           }
@@ -252,6 +292,120 @@ class MainActivity : AppCompatActivity() {
 
     webView.webChromeClient =
       object : WebChromeClient() {
+        @SuppressLint("SetJavaScriptEnabled")
+        override fun onCreateWindow(
+          view: WebView?,
+          isDialog: Boolean,
+          isUserGesture: Boolean,
+          resultMsg: Message?
+        ): Boolean {
+          val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+
+          activeAuthDialog?.dismiss()
+          val dialog = Dialog(this@MainActivity, android.R.style.Theme_DeviceDefault_Light_NoActionBar)
+          val container = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.WHITE)
+            layoutParams = ViewGroup.LayoutParams(
+              ViewGroup.LayoutParams.MATCH_PARENT,
+              ViewGroup.LayoutParams.MATCH_PARENT
+            )
+          }
+
+          val header = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#0A1020"))
+            setPadding(32, 20, 20, 20)
+          }
+
+          val titleView = TextView(this@MainActivity).apply {
+            text = "Google Sign-In · BHAPUMA"
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+          }
+
+          val popupWebView = WebView(this@MainActivity)
+          val closeBtn = Button(this@MainActivity).apply {
+            text = "Close"
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.parseColor("#1E293B"))
+            setOnClickListener {
+              dialog.dismiss()
+            }
+          }
+
+          header.addView(titleView)
+          header.addView(closeBtn)
+          container.addView(header)
+
+          popupWebView.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            0,
+            1f
+          )
+          container.addView(popupWebView)
+
+          CookieManager.getInstance().setAcceptCookie(true)
+          CookieManager.getInstance().setAcceptThirdPartyCookies(popupWebView, true)
+
+          popupWebView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            databaseEnabled = true
+            setSupportMultipleWindows(true)
+            javaScriptCanOpenWindowsAutomatically = true
+            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            userAgentString = buildCleanUserAgent(userAgentString ?: "")
+          }
+
+          popupWebView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+              pView: WebView?,
+              request: WebResourceRequest?
+            ): Boolean {
+              val uri = request?.url ?: return false
+              val scheme = uri.scheme?.lowercase() ?: ""
+              if (scheme == "http" || scheme == "https" || scheme == "about") {
+                return false
+              }
+              return try {
+                startActivity(Intent(Intent.ACTION_VIEW, uri))
+                true
+              } catch (_: Exception) {
+                false
+              }
+            }
+          }
+
+          popupWebView.webChromeClient = object : WebChromeClient() {
+            override fun onCloseWindow(window: WebView?) {
+              runOnUiThread {
+                dialog.dismiss()
+              }
+            }
+          }
+
+          dialog.setContentView(container)
+          dialog.setOnDismissListener {
+            try {
+              popupWebView.stopLoading()
+              popupWebView.destroy()
+            } catch (_: Exception) {}
+            if (activeAuthDialog === dialog) {
+              activeAuthDialog = null
+            }
+          }
+
+          activeAuthDialog = dialog
+          dialog.show()
+
+          transport.webView = popupWebView
+          resultMsg.sendToTarget()
+          return true
+        }
+
         override fun onPermissionRequest(request: PermissionRequest?) {
           request ?: return
           runOnUiThread {
@@ -371,25 +525,40 @@ class MainActivity : AppCompatActivity() {
     view?.loadDataWithBaseURL(null, offlineHtml, "text/html", "UTF-8", null)
   }
 
+  private fun getSavedCustomServerUrlInternal(): String {
+    val sp = getSharedPreferences(COMPANION_PREFS_NAME, MODE_PRIVATE)
+    return (sp.getString(KEY_CUSTOM_SERVER_URL, "") ?: "").trim().trimEnd('/')
+  }
+
   private fun launchBestEntryUrl() {
     val bundledReady = hasBundledWebApp()
+    val customRemote = getSavedCustomServerUrlInternal()
+    val defaultRemote = BuildConfig.ROSHNI_APP_URL.trimEnd('/')
+
     if (!isNetworkAvailable()) {
       if (bundledReady) {
         webView.loadUrl(LOCAL_APP_URL)
       } else {
-        webView.loadUrl(BuildConfig.ROSHNI_APP_URL)
+        webView.loadUrl(if (customRemote.isNotEmpty()) customRemote else defaultRemote)
       }
       return
     }
-    val remoteBase = BuildConfig.ROSHNI_APP_URL.trimEnd('/')
+
     Thread {
-      val remoteLive = checkRemoteServerAvailable(remoteBase)
+      val targetRemote =
+        when {
+          customRemote.isNotEmpty() && checkRemoteServerAvailable(customRemote) -> customRemote
+          checkRemoteServerAvailable(defaultRemote) -> defaultRemote
+          else -> null
+        }
       runOnUiThread {
         if (!isFinishing && !isDestroyed) {
-          if (remoteLive || !bundledReady) {
-            webView.loadUrl(BuildConfig.ROSHNI_APP_URL)
-          } else {
+          if (targetRemote != null) {
+            webView.loadUrl(targetRemote)
+          } else if (bundledReady) {
             webView.loadUrl(LOCAL_APP_URL)
+          } else {
+            webView.loadUrl(if (customRemote.isNotEmpty()) customRemote else defaultRemote)
           }
         }
       }
@@ -400,10 +569,11 @@ class MainActivity : AppCompatActivity() {
   }
 
   private fun checkRemoteServerAvailable(baseUrl: String): Boolean {
+    if (baseUrl.isEmpty()) return false
     return try {
       val conn = (URL("$baseUrl/api/health").openConnection() as HttpURLConnection).apply {
-        connectTimeout = 2200
-        readTimeout = 2200
+        connectTimeout = 2400
+        readTimeout = 2400
         requestMethod = "GET"
         instanceFollowRedirects = true
       }
@@ -432,6 +602,10 @@ class MainActivity : AppCompatActivity() {
       "jpg", "jpeg" -> "image/jpeg"
       "webp" -> "image/webp"
       "svg" -> "image/svg+xml"
+      "wav" -> "audio/wav"
+      "mp3" -> "audio/mpeg"
+      "ogg" -> "audio/ogg"
+      "wasm" -> "application/wasm"
       "woff2" -> "font/woff2"
       "woff" -> "font/woff"
       "ico" -> "image/x-icon"
@@ -455,7 +629,7 @@ class MainActivity : AppCompatActivity() {
    * Microphone permission is NOT requested here because clock, battery & internet alerts do not need it.
    */
   private fun requestInitialSetupPermissionsOnce() {
-    val sp = getSharedPreferences("bhapuma_companion_prefs", MODE_PRIVATE)
+    val sp = getSharedPreferences(COMPANION_PREFS_NAME, MODE_PRIVATE)
     if (sp.getBoolean("initialPermissionsPrompted", false)) {
       return
     }
@@ -496,17 +670,49 @@ class MainActivity : AppCompatActivity() {
 
     @JavascriptInterface
     fun speakNepali(text: String) {
-      BhapumaCompanionService.speakDirect(this@MainActivity, text, false)
+      BhapumaCompanionService.speakDirect(this@MainActivity, text, false, flushQueue = true)
     }
 
     @JavascriptInterface
     fun speakEnglish(text: String) {
-      BhapumaCompanionService.speakDirect(this@MainActivity, text, true)
+      BhapumaCompanionService.speakDirect(this@MainActivity, text, true, flushQueue = true)
+    }
+
+    @JavascriptInterface
+    fun stopTts() {
+      BhapumaCompanionService.stopSpeaking(this@MainActivity)
+    }
+
+    @JavascriptInterface
+    fun isTtsSpeaking(): Boolean {
+      return BhapumaCompanionService.isSpeakingNow()
     }
 
     @JavascriptInterface
     fun cacheOfflineVoiceClip(phrase: String, audioDataUrl: String) {
       BhapumaCompanionService.saveCachedVoiceClip(this@MainActivity, phrase, audioDataUrl)
+    }
+
+    @JavascriptInterface
+    fun getCustomServerUrl(): String {
+      return getSavedCustomServerUrlInternal()
+    }
+
+    @JavascriptInterface
+    fun setCustomServerUrl(url: String) {
+      val clean = url.trim().trimEnd('/')
+      getSharedPreferences(COMPANION_PREFS_NAME, MODE_PRIVATE)
+        .edit()
+        .putString(KEY_CUSTOM_SERVER_URL, clean)
+        .apply()
+    }
+
+    @JavascriptInterface
+    fun reloadBestServer() {
+      runOnUiThread {
+        fallbackToLocalTriggered = false
+        launchBestEntryUrl()
+      }
     }
 
     @JavascriptInterface
@@ -527,6 +733,12 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) {}
       }
     }
+  }
+
+  override fun onDestroy() {
+    activeAuthDialog?.dismiss()
+    activeAuthDialog = null
+    super.onDestroy()
   }
 
   override fun onResume() {

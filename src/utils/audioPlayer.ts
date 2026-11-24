@@ -1,5 +1,6 @@
 import { pickBestVoiceIndexForGender, sanitizeTextForSpeech } from './studioLogic';
 import {
+  getBundledHumanVoiceAssetUrl,
   getNativeBridge,
   pickBestOfflineNepaliVoice,
   readCachedOfflineVoiceAudio,
@@ -7,6 +8,7 @@ import {
   writeCachedOfflineVoiceAudio,
 } from './deviceCompanion';
 import { isMaleVoiceName } from './aiPersonalization';
+import { resolveApiUrl } from './serverConnection';
 
 let activeAudioEl: HTMLAudioElement | null = null;
 let activeBlobUrl: string | null = null;
@@ -120,6 +122,11 @@ export function stopMediaAudio() {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
+    try {
+      getNativeBridge()?.stopTts?.();
+    } catch {
+      // ignore
+    }
     if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
       navigator.mediaSession.playbackState = 'none';
     }
@@ -158,9 +165,9 @@ async function fetchTtsAudioDataUrl(
   const promise = (async (): Promise<string | null> => {
     for (let attempt = 0; attempt < 2; attempt++) {
       const controller = new AbortController();
-      const timeoutId = window.setTimeout(() => controller.abort(), 6500);
+      const timeoutId = window.setTimeout(() => controller.abort(), 12000);
       try {
-        const res = await fetch('/api/ai/tts', {
+        const res = await fetch(resolveApiUrl('/api/ai/tts'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           signal: controller.signal,
@@ -171,6 +178,12 @@ async function fetchTtsAudioDataUrl(
           }),
         });
         window.clearTimeout(timeoutId);
+        if (!res.ok) {
+          if (res.status === 404 || res.status === 401 || res.status === 403) {
+            break;
+          }
+          continue;
+        }
         const data = await res.json();
         if (res.ok && data?.audioDataUrl) {
           if (ttsCache.size >= 24) {
@@ -239,6 +252,12 @@ export async function playVoiceCue(phrase: string, voiceName = 'Aoede'): Promise
   if (!phrase.trim()) return;
   const chosenVoice = voiceName || 'Aoede';
   const gender: 'female' | 'male' = isMaleVoiceName(chosenVoice) ? 'male' : 'female';
+  const bundledUrl = getBundledHumanVoiceAssetUrl(phrase, gender);
+  if (bundledUrl) {
+    await playAudioDataUrlOverMedia(bundledUrl);
+    return;
+  }
+
   const cueStyle =
     gender === 'male'
       ? 'Clear, natural, confident adult male voice speaking crisp English cleanly.'
@@ -303,8 +322,16 @@ export async function playRoshniVoice(params: {
   if (!spoken) return;
 
   const chosenVoice = params.voiceName || 'Aoede';
+  const gender: 'female' | 'male' = isMaleVoiceName(chosenVoice) ? 'male' : 'female';
 
   stopMediaAudio();
+
+  const bundledUrl = getBundledHumanVoiceAssetUrl(spoken, gender);
+  if (bundledUrl) {
+    params.onAudioUrl?.(bundledUrl);
+    await playAudioDataUrlOverMedia(bundledUrl);
+    return;
+  }
 
   const audioDataUrl = await fetchTtsAudioDataUrl(spoken, chosenVoice);
   if (audioDataUrl) {
@@ -313,7 +340,7 @@ export async function playRoshniVoice(params: {
     return;
   }
 
-  await speakFallback(spoken, isMaleVoiceName(chosenVoice) ? 'male' : 'female');
+  await speakFallback(spoken, gender);
 }
 
 export async function playAudioDataUrlOverMedia(audioDataUrl: string): Promise<void> {
@@ -380,20 +407,29 @@ async function speakFallback(
 ): Promise<void> {
   const isNepaliOrHindi = /[\u0900-\u097F]/.test(spoken) || /^ne|^hi/i.test(langHint);
 
-  // Inside Android APK WebView, route offline voice to native TextToSpeech (which checks WAV cache + offline voices)
+  // Inside Android APK WebView, route fallback speech to native TextToSpeech (which uses Google Neural voices online + high-quality local voices offline)
   const nativeBridge = getNativeBridge();
   if (nativeBridge) {
     try {
-      if (isNepaliOrHindi && nativeBridge.speakNepali) {
-        nativeBridge.speakNepali(spoken);
-        return;
-      }
-      if (!isNepaliOrHindi && nativeBridge.speakEnglish) {
-        nativeBridge.speakEnglish(spoken);
-        return;
-      }
-      if (nativeBridge.speakNepali) {
-        nativeBridge.speakNepali(spoken);
+      const invoked =
+        isNepaliOrHindi && nativeBridge.speakNepali
+          ? (nativeBridge.speakNepali(spoken), true)
+          : !isNepaliOrHindi && nativeBridge.speakEnglish
+            ? (nativeBridge.speakEnglish(spoken), true)
+            : nativeBridge.speakNepali
+              ? (nativeBridge.speakNepali(spoken), true)
+              : false;
+      if (invoked) {
+        const estimatedMs = Math.min(12000, Math.max(950, spoken.length * 72));
+        if (typeof nativeBridge.isTtsSpeaking === 'function') {
+          await new Promise((r) => window.setTimeout(r, 260));
+          const deadline = Date.now() + Math.max(estimatedMs, 2500);
+          while (Date.now() < deadline && nativeBridge.isTtsSpeaking()) {
+            await new Promise((r) => window.setTimeout(r, 180));
+          }
+        } else {
+          await new Promise((r) => window.setTimeout(r, estimatedMs));
+        }
         return;
       }
     } catch {
@@ -403,6 +439,7 @@ async function speakFallback(
 
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
   const voices = await getSpeechSynthesisVoices();
+  const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
   let chosenVoice: SpeechSynthesisVoice | undefined;
 
   if (langHint.startsWith('en') && !/[\u0900-\u097F]/.test(spoken)) {
@@ -411,10 +448,24 @@ async function speakFallback(
         ? /male|david|mark|daniel|alex|george|google/i
         : /female|aria|jenny|samantha|zira|natural|google/i;
     chosenVoice =
+      (isOnline
+        ? voices.find(
+            (v) =>
+              /^en/i.test(v.lang) &&
+              /neural|natural|online|google/i.test(v.name) &&
+              matcher.test(v.name)
+          )
+        : undefined) ||
       voices.find((v) => /^en/i.test(v.lang) && v.localService !== false && matcher.test(v.name)) ||
       voices.find((v) => /^en/i.test(v.lang) && matcher.test(v.name));
   } else if (isNepaliOrHindi) {
-    chosenVoice = pickBestOfflineNepaliVoice(voices, gender);
+    chosenVoice =
+      (isOnline
+        ? voices.find(
+            (v) =>
+              /^(ne|hi)/i.test(v.lang) && /neural|natural|online|google/i.test(v.name)
+          )
+        : undefined) || pickBestOfflineNepaliVoice(voices, gender);
   }
 
   const lockedUri = lockedFallbackVoiceURI[gender];

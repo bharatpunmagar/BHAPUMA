@@ -3,6 +3,7 @@ import { Download, Mic, MicOff, Volume2 } from 'lucide-react';
 import type { AssistantRunState, HomeOrbMode, SavedCreation, StudioMeta } from '../../types/roshni';
 import { playAudioDataUrlOverMedia, playRoshniVoice, primeMediaAudio } from '../../utils/audioPlayer';
 import { buildAuthHeaders } from '../../utils/licenseApi';
+import { resolveApiUrl } from '../../utils/serverConnection';
 import { StudioShell } from '../StudioShell';
 import { RoshniOrb } from '../RoshniOrb';
 
@@ -54,7 +55,7 @@ export function TtsStudio({
     try {
       if (dualMode) {
         const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
-        const res = await fetch('/api/ai/tts', {
+        const res = await fetch(resolveApiUrl('/api/ai/tts'), {
           method: 'POST',
           headers,
           credentials: 'include',

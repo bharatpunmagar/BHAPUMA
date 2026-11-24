@@ -21,6 +21,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import android.util.Base64
 import androidx.core.app.NotificationCompat
@@ -33,7 +34,7 @@ import java.util.Locale
 
 class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
 
-  data class PendingSpeech(val text: String, val isEnglish: Boolean)
+  data class PendingSpeech(val text: String, val isEnglish: Boolean, val flushQueue: Boolean = false)
 
   private var tts: TextToSpeech? = null
   private var ttsReady = false
@@ -246,10 +247,15 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     when (intent?.action) {
+      ACTION_STOP_SPEAK -> {
+        pendingSpeech.clear()
+        stopActiveAudioAndTts()
+      }
       ACTION_SPEAK_TEXT -> {
         val text = intent.getStringExtra(EXTRA_SPEAK_TEXT)?.trim()
         val isEnglish = intent.getBooleanExtra(EXTRA_IS_ENGLISH, false)
-        if (!text.isNullOrEmpty()) speakNepali(text, isEnglish)
+        val flushQueue = intent.getBooleanExtra(EXTRA_FLUSH, false)
+        if (!text.isNullOrEmpty()) speakNepali(text, isEnglish, flushQueue)
       }
       ACTION_POWER_EVENT -> {
         val prefs = getCompanionPrefs(this)
@@ -282,35 +288,81 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
     return START_STICKY
   }
 
+  private fun stopActiveAudioAndTts() {
+    try {
+      activeMediaPlayer?.stop()
+    } catch (_: Exception) {}
+    try {
+      activeMediaPlayer?.release()
+    } catch (_: Exception) {}
+    activeMediaPlayer = null
+    try {
+      tts?.stop()
+    } catch (_: Exception) {}
+    isSpeakingNowState = false
+  }
+
   override fun onInit(status: Int) {
     if (status == TextToSpeech.SUCCESS) {
-      selectBestOfflineNepaliVoice()
-      tts?.setPitch(1.03f)
-      tts?.setSpeechRate(0.91f)
+      selectBestNepaliVoice()
+      tts?.setPitch(1.0f)
+      tts?.setSpeechRate(0.95f)
       tts?.setAudioAttributes(
         AudioAttributes.Builder()
           .setUsage(AudioAttributes.USAGE_MEDIA)
           .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
           .build()
       )
+      tts?.setOnUtteranceProgressListener(
+        object : UtteranceProgressListener() {
+          override fun onStart(utteranceId: String?) {
+            isSpeakingNowState = true
+          }
+
+          override fun onDone(utteranceId: String?) {
+            isSpeakingNowState = false
+          }
+
+          @Deprecated("Deprecated in Java")
+          override fun onError(utteranceId: String?) {
+            isSpeakingNowState = false
+          }
+
+          override fun onError(utteranceId: String?, errorCode: Int) {
+            isSpeakingNowState = false
+          }
+
+          override fun onStop(utteranceId: String?, interrupted: Boolean) {
+            isSpeakingNowState = false
+          }
+        }
+      )
       ttsReady = true
       while (pendingSpeech.isNotEmpty()) {
         val next = pendingSpeech.removeFirst()
-        speakNow(next.text, next.isEnglish)
+        speakNow(next.text, next.isEnglish, next.flushQueue)
       }
     }
   }
 
+  private fun isCurrentlyOnline(): Boolean {
+    val cached = lastConfirmedOnline
+    if (cached != null) return cached
+    val cm = connectivityManager ?: (getSystemService(CONNECTIVITY_SERVICE) as? ConnectivityManager) ?: return false
+    return queryOnlineState(cm)
+  }
+
   private fun selectVoiceForLanguage(isEnglish: Boolean) {
     if (isEnglish) {
-      selectBestOfflineEnglishVoice()
+      selectBestEnglishVoice()
     } else {
-      selectBestOfflineNepaliVoice()
+      selectBestNepaliVoice()
     }
   }
 
-  private fun selectBestOfflineEnglishVoice() {
+  private fun selectBestEnglishVoice() {
     val engine = tts ?: return
+    val online = isCurrentlyOnline()
     val voices = try {
       engine.voices?.toList() ?: emptyList()
     } catch (_: Exception) {
@@ -319,26 +371,35 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
     val scoreEnglish = { v: Voice ->
       val lang = v.locale?.toLanguageTag()?.lowercase(Locale.ROOT) ?: ""
       val baseLang = v.locale?.language?.lowercase(Locale.ROOT) ?: ""
+      val name = v.name.lowercase(Locale.ROOT)
       if (baseLang != "en" && !lang.startsWith("en")) {
         0
       } else {
         var score = if (lang.startsWith("en-us") || lang.startsWith("en-gb")) 90 else 65
-        if (!v.isNetworkConnectionRequired) score += 40
+        if (name.contains("espeak") || name.contains("pico") || name.contains("svox")) score -= 100
+        if (online) {
+          if (v.isNetworkConnectionRequired) score += 55
+          if (name.contains("network") || name.contains("neural") || name.contains("wavenet")) score += 45
+        } else {
+          if (!v.isNetworkConnectionRequired) score += 45
+          if (name.contains("local") || name.contains("neural")) score += 15
+        }
         score +=
           when (v.quality) {
-            Voice.QUALITY_VERY_HIGH -> 25
-            Voice.QUALITY_HIGH -> 18
+            Voice.QUALITY_VERY_HIGH -> 35
+            Voice.QUALITY_HIGH -> 25
             Voice.QUALITY_NORMAL -> 10
             else -> 0
           }
-        if (v.name.contains("female", ignoreCase = true) || v.name.contains("-f-", ignoreCase = true)) {
-          score += 6
+        if (name.contains("female") || name.contains("-f-") || name.contains("tpf") || name.contains("sfg")) {
+          score += 8
         }
         score
       }
     }
+    val candidates = if (online) voices else voices.filter { !it.isNetworkConnectionRequired }
     val best =
-      voices.filter { !it.isNetworkConnectionRequired }.maxByOrNull(scoreEnglish)?.takeIf { scoreEnglish(it) > 0 }
+      candidates.maxByOrNull(scoreEnglish)?.takeIf { scoreEnglish(it) > 0 }
         ?: voices.maxByOrNull(scoreEnglish)?.takeIf { scoreEnglish(it) > 0 }
     if (best != null) {
       engine.voice = best
@@ -347,20 +408,21 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
     }
   }
 
-  private fun selectBestOfflineNepaliVoice() {
+  private fun selectBestNepaliVoice() {
     val engine = tts ?: return
+    val online = isCurrentlyOnline()
     val voices = try {
       engine.voices?.toList() ?: emptyList()
     } catch (_: Exception) {
       emptyList()
     }
 
+    val candidates = if (online) voices else voices.filter { !it.isNetworkConnectionRequired }
     val bestVoice: Voice? =
-      voices
-        .filter { !it.isNetworkConnectionRequired }
-        .maxByOrNull { scoreVoice(it) }
-        ?.takeIf { scoreVoice(it) > 0 }
-        ?: voices.maxByOrNull { scoreVoice(it) }?.takeIf { scoreVoice(it) > 0 }
+      candidates
+        .maxByOrNull { scoreNepaliVoice(it, online) }
+        ?.takeIf { scoreNepaliVoice(it, online) > 0 }
+        ?: voices.maxByOrNull { scoreNepaliVoice(it, online) }?.takeIf { scoreNepaliVoice(it, online) > 0 }
 
     if (bestVoice != null) {
       engine.voice = bestVoice
@@ -374,53 +436,114 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
     }
   }
 
-  private fun scoreVoice(v: Voice): Int {
+  private fun scoreNepaliVoice(v: Voice, online: Boolean): Int {
     val lang = v.locale?.toLanguageTag()?.lowercase(Locale.ROOT) ?: ""
     val baseLang = v.locale?.language?.lowercase(Locale.ROOT) ?: ""
+    val name = v.name.lowercase(Locale.ROOT)
     var score =
       when {
-        baseLang == "ne" || lang.startsWith("ne") -> 100
-        baseLang == "hi" || lang.startsWith("hi") -> 65
+        baseLang == "ne" || lang.startsWith("ne") -> 110
+        baseLang == "hi" || lang.startsWith("hi") -> 75
         else -> 0
       }
     if (score == 0) return 0
-    if (!v.isNetworkConnectionRequired) score += 40
+    if (name.contains("espeak") || name.contains("pico") || name.contains("svox")) {
+      score -= 100
+    }
+    if (online) {
+      if (v.isNetworkConnectionRequired) score += 55
+      if (name.contains("network") || name.contains("neural") || name.contains("wavenet")) score += 45
+    } else {
+      if (!v.isNetworkConnectionRequired) score += 45
+      if (name.contains("local") || name.contains("neural")) score += 15
+    }
     score +=
       when (v.quality) {
-        Voice.QUALITY_VERY_HIGH -> 25
-        Voice.QUALITY_HIGH -> 18
+        Voice.QUALITY_VERY_HIGH -> 35
+        Voice.QUALITY_HIGH -> 25
         Voice.QUALITY_NORMAL -> 10
         else -> 0
       }
-    if (v.name.contains("female", ignoreCase = true) || v.name.contains("-f-", ignoreCase = true)) {
-      score += 6
+    if (name.contains("female") || name.contains("-f-") || name.contains("-c-")) {
+      score += 8
     }
     return score
   }
 
-  private fun speakNepali(text: String, isEnglish: Boolean = false) {
+  private fun speakNepali(text: String, isEnglish: Boolean = false, flushQueue: Boolean = false) {
     val clean = text.trim()
     if (clean.isEmpty()) return
 
     val now = System.currentTimeMillis()
-    if (clean == lastEventMessage && now - lastEventAtMs < 3500L) {
+    if (!flushQueue && clean == lastEventMessage && now - lastEventAtMs < 3500L) {
       return
     }
     lastEventMessage = clean
     lastEventAtMs = now
 
-    if (tryPlayCachedWav(clean)) {
+    if (flushQueue) {
+      stopActiveAudioAndTts()
+    }
+
+    if (tryPlayBundledOrCachedWav(clean)) {
       return
     }
 
     if (!ttsReady) {
-      if (pendingSpeech.size < 8) pendingSpeech.addLast(PendingSpeech(clean, isEnglish))
+      if (pendingSpeech.size < 8) pendingSpeech.addLast(PendingSpeech(clean, isEnglish, flushQueue))
       return
     }
-    speakNow(clean, isEnglish)
+    speakNow(clean, isEnglish, flushQueue)
   }
 
-  private fun tryPlayCachedWav(phrase: String): Boolean {
+  private fun bundledAssetPathForPhrase(phrase: String): String? {
+    return when (phrase.trim()) {
+      BATTERY_FULL_NEPALI -> "web/assets/voice/battery_full_ne.wav"
+      INTERNET_CONNECTED_NEPALI -> "web/assets/voice/net_on_ne.wav"
+      INTERNET_DISCONNECTED_NEPALI -> "web/assets/voice/net_off_ne.wav"
+      "Mic activated" -> "web/assets/voice/cue_on_female.wav"
+      "Mic deactivated" -> "web/assets/voice/cue_off_female.wav"
+      "नमस्ते हजुर, म भापुमा एआई तयार छु।" -> "web/assets/voice/welcome_ne.wav"
+      else -> null
+    }
+  }
+
+  private fun tryPlayBundledOrCachedWav(phrase: String): Boolean {
+    val bundledAsset = bundledAssetPathForPhrase(phrase)
+    if (bundledAsset != null) {
+      try {
+        val afd = assets.openFd(bundledAsset)
+        activeMediaPlayer?.release()
+        val mp = MediaPlayer()
+        mp.setAudioAttributes(
+          AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+        )
+        mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+        afd.close()
+        mp.setOnCompletionListener { player ->
+          isSpeakingNowState = false
+          player.release()
+          if (activeMediaPlayer === player) activeMediaPlayer = null
+        }
+        mp.setOnErrorListener { player, _, _ ->
+          isSpeakingNowState = false
+          player.release()
+          if (activeMediaPlayer === player) activeMediaPlayer = null
+          false
+        }
+        mp.prepare()
+        isSpeakingNowState = true
+        mp.start()
+        activeMediaPlayer = mp
+        return true
+      } catch (_: Exception) {
+        isSpeakingNowState = false
+      }
+    }
+
     val file = cachedFileForPhrase(applicationContext, phrase)
     if (!file.exists() || file.length() < 64) return false
     return try {
@@ -434,27 +557,31 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
       )
       mp.setDataSource(file.absolutePath)
       mp.setOnCompletionListener { player ->
+        isSpeakingNowState = false
         player.release()
         if (activeMediaPlayer === player) activeMediaPlayer = null
       }
       mp.setOnErrorListener { player, _, _ ->
+        isSpeakingNowState = false
         player.release()
         if (activeMediaPlayer === player) activeMediaPlayer = null
         false
       }
       mp.prepare()
+      isSpeakingNowState = true
       mp.start()
       activeMediaPlayer = mp
       true
     } catch (_: Exception) {
+      isSpeakingNowState = false
       false
     }
   }
 
-  private fun speakNow(text: String, isEnglish: Boolean = false) {
+  private fun speakNow(text: String, isEnglish: Boolean = false, flushQueue: Boolean = false) {
     selectVoiceForLanguage(isEnglish)
-    tts?.setPitch(if (isEnglish) 1.02f else 1.03f)
-    tts?.setSpeechRate(if (isEnglish) 0.96f else 0.92f)
+    tts?.setPitch(1.0f)
+    tts?.setSpeechRate(if (isEnglish) 0.98f else 0.95f)
     val params = Bundle().apply {
       putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, android.media.AudioManager.STREAM_MUSIC)
       putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
@@ -462,11 +589,13 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
     val clauses = splitClauses(text)
     if (clauses.isEmpty()) return
 
+    isSpeakingNowState = true
     for (idx in clauses.indices) {
       val (clauseText, pauseMs) = clauses[idx]
+      val qMode = if (idx == 0 && flushQueue) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
       tts?.speak(
         clauseText,
-        TextToSpeech.QUEUE_ADD,
+        qMode,
         params,
         "bhapuma_${System.currentTimeMillis()}_$idx"
       )
@@ -576,11 +705,16 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
     private const val NOTIFICATION_ID = 4107
     private const val PREFS_NAME = "bhapuma_companion_prefs"
 
+    @Volatile
+    private var isSpeakingNowState: Boolean = false
+
     const val ACTION_SPEAK_TEXT = "com.bhapuma.roshni.ACTION_SPEAK_TEXT"
+    const val ACTION_STOP_SPEAK = "com.bhapuma.roshni.ACTION_STOP_SPEAK"
     const val ACTION_POWER_EVENT = "com.bhapuma.roshni.ACTION_POWER_EVENT"
     const val ACTION_PLATFORM_MESSAGE = "com.bhapuma.roshni.ACTION_PLATFORM_MESSAGE"
     const val EXTRA_SPEAK_TEXT = "extra_speak_text"
     const val EXTRA_IS_ENGLISH = "extra_is_english"
+    const val EXTRA_FLUSH = "extra_flush"
     const val EXTRA_CONNECTED = "extra_connected"
     const val EXTRA_PLATFORM = "extra_platform"
 
@@ -700,12 +834,33 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
       } catch (_: Exception) {}
     }
 
-    fun speakDirect(context: Context, text: String, isEnglish: Boolean = false) {
+    fun isSpeakingNow(): Boolean {
+      return isSpeakingNowState
+    }
+
+    fun stopSpeaking(context: Context) {
+      isSpeakingNowState = false
+      val svcIntent =
+        Intent(context, BhapumaCompanionService::class.java).apply {
+          action = ACTION_STOP_SPEAK
+        }
+      try {
+        ContextCompat.startForegroundService(context, svcIntent)
+      } catch (_: Exception) {}
+    }
+
+    fun speakDirect(
+      context: Context,
+      text: String,
+      isEnglish: Boolean = false,
+      flushQueue: Boolean = true
+    ) {
       val svcIntent =
         Intent(context, BhapumaCompanionService::class.java).apply {
           action = ACTION_SPEAK_TEXT
           putExtra(EXTRA_SPEAK_TEXT, text)
           putExtra(EXTRA_IS_ENGLISH, isEnglish)
+          putExtra(EXTRA_FLUSH, flushQueue)
         }
       try {
         ContextCompat.startForegroundService(context, svcIntent)

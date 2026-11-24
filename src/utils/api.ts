@@ -1,4 +1,5 @@
 import { buildAuthHeaders } from './licenseApi';
+import { resolveApiUrl } from './serverConnection';
 
 export async function callStudioApi<T = Record<string, unknown>>(
   studioId: string,
@@ -6,7 +7,7 @@ export async function callStudioApi<T = Record<string, unknown>>(
   context?: unknown
 ): Promise<T> {
   const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
-  const res = await fetch('/api/ai/studio', {
+  const res = await fetch(resolveApiUrl('/api/ai/studio'), {
     method: 'POST',
     headers,
     credentials: 'include',

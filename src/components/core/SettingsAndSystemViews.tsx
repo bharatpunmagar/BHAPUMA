@@ -28,6 +28,13 @@ import { buildGithubApkUrls, OFFICIAL_APK_LOGO_URL } from '../../utils/studioLog
 import { HomeOrbCustomizerPanel } from '../HomeOrbCustomizer';
 import { buildAuthHeaders } from '../../utils/licenseApi';
 import {
+  getSavedCustomServerUrl,
+  probeRoshniServerHealth,
+  resolveApiUrl,
+  saveCustomServerUrl,
+  type ServerHealthSnapshot,
+} from '../../utils/serverConnection';
+import {
   formatBatteryFullSpeech,
   formatChargerConnectedSpeech,
   formatChargerDisconnectedSpeech,
@@ -58,6 +65,46 @@ export function SettingsView({
   const assistantDisplayName = settings.assistantName?.trim() || 'ROSHNI';
   const [cacheCount, setCacheCount] = useState<number | null>(null);
   const [cachingVoices, setCachingVoices] = useState(false);
+  const [serverUrlInput, setServerUrlInput] = useState<string>(() => getSavedCustomServerUrl());
+  const [serverCheckBusy, setServerCheckBusy] = useState(false);
+  const [serverHealth, setServerHealth] = useState<ServerHealthSnapshot | null>(null);
+  const [serverMsg, setServerMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const handleSaveAndTestServer = async (clearUrl = false) => {
+    setServerMsg(null);
+    const saved = saveCustomServerUrl(clearUrl ? '' : serverUrlInput);
+    if (!saved.ok) {
+      setServerMsg({ type: 'err', text: saved.error || 'Invalid URL' });
+      return;
+    }
+    if (clearUrl) setServerUrlInput('');
+    setServerCheckBusy(true);
+    try {
+      const snap = await probeRoshniServerHealth(saved.normalized);
+      setServerHealth(snap);
+      if (snap.online) {
+        setServerMsg({
+          type: 'ok',
+          text: `Connected (${snap.model || 'Gemini 2.5 Flash'}) — ${snap.serverUrl}`,
+        });
+        const winBridge = (
+          window as unknown as {
+            BhapumaNativeBridge?: { reloadBestServer?: () => void };
+          }
+        ).BhapumaNativeBridge;
+        if (saved.normalized) {
+          winBridge?.reloadBestServer?.();
+        }
+      } else {
+        setServerMsg({
+          type: 'err',
+          text: 'Server did not respond yet. Check URL or use Free Offline Voice Mode.',
+        });
+      }
+    } finally {
+      setServerCheckBusy(false);
+    }
+  };
 
   const handleAiGenderSwitch = (nextGender: AiGender) => {
     const resolved = resolvePersonalizationOnGenderChange({
@@ -285,7 +332,73 @@ export function SettingsView({
 
         <div className="neu-inset rounded-2xl px-4 py-3 text-xs text-slate-700 dark:text-slate-200 flex items-center gap-2">
           <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-          <span>AI Engine: Gemini 2.5 Flash managed automatically on server.</span>
+          <span>AI Engine: Gemini 2.5 Flash managed automatically on server (API keys stay server-side).</span>
+        </div>
+
+        <div
+          data-testid="settings-server-url-card"
+          className="neu-inset rounded-2xl p-3.5 space-y-2.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
+              Online AI Server URL (Optional for APK)
+            </span>
+            {serverHealth && (
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                  serverHealth.online
+                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                }`}
+              >
+                {serverHealth.online ? 'Server Online' : 'Offline Mode'}
+              </span>
+            )}
+          </div>
+          <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+            If you host your own BHAPUMA backend server (with Gemini configured server-side), enter its <code className="font-mono">https://</code> URL below so the APK uses live Gemini voice &amp; chat online.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <input
+              type="url"
+              value={serverUrlInput}
+              onChange={(e) => setServerUrlInput(e.target.value)}
+              placeholder="https://your-bhapuma-server.run.app"
+              data-testid="settings-server-url-input"
+              className="neu-card flex-1 min-w-[180px] rounded-xl px-3 py-2 text-xs font-mono text-slate-900 dark:text-white focus:outline-none"
+            />
+            <button
+              type="button"
+              disabled={serverCheckBusy}
+              onClick={() => void handleSaveAndTestServer(false)}
+              data-testid="settings-server-save-btn"
+              className="neu-btn-blue px-3.5 py-2 rounded-xl text-[11px] font-bold cursor-pointer disabled:opacity-60"
+            >
+              {serverCheckBusy ? 'Connecting...' : 'Save & Test'}
+            </button>
+            {serverUrlInput && (
+              <button
+                type="button"
+                disabled={serverCheckBusy}
+                onClick={() => void handleSaveAndTestServer(true)}
+                className="neu-pill px-3 py-2 rounded-xl text-[11px] font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                Reset
+              </button>
+            )}
+          </div>
+          {serverMsg && (
+            <div
+              data-testid="settings-server-feedback"
+              className={`rounded-xl px-3 py-2 text-[11px] font-semibold ${
+                serverMsg.type === 'ok'
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+              }`}
+            >
+              {serverMsg.text}
+            </div>
+          )}
         </div>
       </section>
 
@@ -895,7 +1008,7 @@ export function BrowserView({ onOpenResearch }: { onOpenResearch: (q: string) =>
     setErrorMsg('');
     try {
       const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
-      const res = await fetch('/api/ai/research', {
+      const res = await fetch(resolveApiUrl('/api/ai/research'), {
         method: 'POST',
         headers,
         credentials: 'include',
@@ -1055,7 +1168,7 @@ export function MarketsView({
     setErrorMsg('');
     try {
       const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
-      const res = await fetch('/api/ai/research', {
+      const res = await fetch(resolveApiUrl('/api/ai/research'), {
         method: 'POST',
         headers,
         credentials: 'include',

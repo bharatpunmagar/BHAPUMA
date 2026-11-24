@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { FileCode2, FileText, Image as ImageIcon, Music, Upload } from 'lucide-react';
 import type { SavedCreation, StudioMeta } from '../../types/roshni';
 import { buildAuthHeaders } from '../../utils/licenseApi';
+import { resolveApiUrl } from '../../utils/serverConnection';
 import { StudioShell } from '../StudioShell';
 
 interface LoadedFile {
@@ -87,7 +88,7 @@ export function FileAnalyzerStudio({
     setError(null);
     try {
       const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
-      const res = await fetch('/api/ai/analyze-file', {
+      const res = await fetch(resolveApiUrl('/api/ai/analyze-file'), {
         method: 'POST',
         headers,
         credentials: 'include',

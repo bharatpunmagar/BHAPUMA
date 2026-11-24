@@ -1,9 +1,11 @@
 import { initializeApp, type FirebaseApp } from 'firebase/app';
 import {
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type Auth,
   type User,
@@ -64,6 +66,13 @@ try {
   appInstance = initializeApp(firebaseConfig);
   dbInstance = getFirestore(appInstance, firebaseConfig.firestoreDatabaseId);
   authInstance = getAuth(appInstance);
+  void getRedirectResult(authInstance)
+    .then((cred) => {
+      if (cred?.user) {
+        void syncUserProfileToFirestore(cred.user).catch(() => {});
+      }
+    })
+    .catch(() => {});
 } catch (err) {
   console.error('Firebase initialization failed:', err);
 }
@@ -121,15 +130,59 @@ export function subscribeToAuth(callback: (user: User | null) => void): () => vo
   return onAuthStateChanged(auth, callback);
 }
 
-export async function signInWithGoogle(): Promise<User> {
+export function formatGoogleAuthError(err: unknown): string {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+  const message = err instanceof Error ? err.message : String(err || '');
+
+  switch (code) {
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return 'Google Sign-In रद्द भयो (Window closed before completing sign-in)।';
+    case 'auth/popup-blocked':
+      return 'Sign-In पपअप ब्लक भयो। कृपया पपअप अनुमति दिनुहोस् वा पुनः प्रयास गर्नुहोस्।';
+    case 'auth/unauthorized-domain': {
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'unknown';
+      return `यो डोमेन (${host}) Firebase Authorized Domains मा थपिएको छैन।`;
+    }
+    case 'auth/network-request-failed':
+      return 'नेटवर्क समस्याका कारण Google Sign-In हुन सकेन। इन्टरनेट जाँच गर्नुहोस्।';
+    case 'auth/operation-not-supported-in-this-environment':
+      return 'यो ब्राउजर वा WebView मा Google Sign-In समर्थित छैन।';
+    default:
+      return message || 'Google Sign-In असफल भयो। कृपया पुनः प्रयास गर्नुहोस्।';
+  }
+}
+
+export async function signInWithGoogle(): Promise<User | null> {
   if (!auth) {
     throw new Error('Firebase Authentication is not initialized.');
   }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error('इन्टरनेट जडान छैन। Google Sign-In गर्न इन्टरनेट अन गर्नुहोस्।');
+  }
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
-  const cred = await signInWithPopup(auth, provider);
-  await syncUserProfileToFirestore(cred.user).catch(() => {});
-  return cred.user;
+  try {
+    const cred = await signInWithPopup(auth, provider);
+    await syncUserProfileToFirestore(cred.user).catch(() => {});
+    return cred.user;
+  } catch (err) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code || '')
+        : '';
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment'
+    ) {
+      await signInWithRedirect(auth, provider);
+      return null;
+    }
+    throw new Error(formatGoogleAuthError(err));
+  }
 }
 
 export async function signOutGoogle(): Promise<void> {

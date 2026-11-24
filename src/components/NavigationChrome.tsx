@@ -38,6 +38,8 @@ interface NavigationChromeProps {
   entitlement?: EntitlementState | null;
   showSuperAdminMenu?: boolean;
   userEmail?: string | null;
+  authBusy?: boolean;
+  authError?: string | null;
   onSignInGoogle?: () => void;
   onSignOutGoogle?: () => void;
   onNavigate: (view: CoreViewId) => void;
@@ -53,6 +55,8 @@ export function NavigationChrome({
   entitlement,
   showSuperAdminMenu = false,
   userEmail,
+  authBusy = false,
+  authError = null,
   onSignInGoogle,
   onSignOutGoogle,
   onNavigate,
@@ -365,7 +369,7 @@ export function NavigationChrome({
 
               {/* Neutral Google Account Sync (accessible for all users; no admin hint shown) */}
               {(onSignInGoogle || onSignOutGoogle) && (
-                <div className="pt-1">
+                <div className="pt-1 space-y-1.5">
                   {userEmail ? (
                     <div className="neu-inset rounded-2xl px-3 py-2.5 flex items-center justify-between gap-2">
                       <span className="text-[11px] font-mono font-semibold text-slate-700 dark:text-slate-200 truncate">
@@ -387,14 +391,23 @@ export function NavigationChrome({
                     onSignInGoogle && (
                       <button
                         type="button"
+                        disabled={authBusy}
                         onClick={onSignInGoogle}
                         data-testid="drawer-google-signin-btn"
-                        className="neu-inset w-full rounded-2xl px-3.5 py-2.5 text-xs font-bold text-blue-700 dark:text-sky-300 flex items-center justify-center gap-2 cursor-pointer"
+                        className="neu-inset w-full rounded-2xl px-3.5 py-2.5 text-xs font-bold text-blue-700 dark:text-sky-300 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
                       >
                         <LogIn className="w-3.5 h-3.5" />
-                        Sign in with Google
+                        {authBusy ? 'Signing in...' : 'Sign in with Google'}
                       </button>
                     )
+                  )}
+                  {authError && (
+                    <div
+                      data-testid="drawer-google-auth-error"
+                      className="rounded-xl bg-rose-500/15 px-3 py-2 text-[11px] font-semibold text-rose-700 dark:text-rose-300"
+                    >
+                      {authError}
+                    </div>
                   )}
                 </div>
               )}

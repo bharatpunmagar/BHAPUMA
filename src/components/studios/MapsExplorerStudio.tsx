@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Compass, ExternalLink, MapPin, Navigation } from 'lucide-react';
 import type { SavedCreation, StudioMeta } from '../../types/roshni';
 import { buildAuthHeaders } from '../../utils/licenseApi';
+import { resolveApiUrl } from '../../utils/serverConnection';
 import { StudioShell } from '../StudioShell';
 
 interface MapPlace {
@@ -75,7 +76,7 @@ export function MapsExplorerStudio({
     setError(null);
     try {
       const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
-      const res = await fetch('/api/ai/maps', {
+      const res = await fetch(resolveApiUrl('/api/ai/maps'), {
         method: 'POST',
         headers,
         credentials: 'include',

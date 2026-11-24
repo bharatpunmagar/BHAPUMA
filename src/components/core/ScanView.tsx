@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Camera, RefreshCw, Sparkles, Upload, Video, X } from 'lucide-react';
 import { buildAuthHeaders } from '../../utils/licenseApi';
+import { resolveApiUrl } from '../../utils/serverConnection';
 
 interface ScanViewProps {
   assistantName?: string;
@@ -96,7 +97,7 @@ export function ScanView({ assistantName = 'ROSHNI', onThinkingChange }: ScanVie
       const mimeType = mimeMatch?.[1] || 'image/jpeg';
 
       const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
-      const res = await fetch('/api/ai/analyze-file', {
+      const res = await fetch(resolveApiUrl('/api/ai/analyze-file'), {
         method: 'POST',
         headers,
         credentials: 'include',

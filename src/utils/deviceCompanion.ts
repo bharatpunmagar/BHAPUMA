@@ -1,3 +1,5 @@
+import { resolveApiUrl } from './serverConnection';
+
 // Free Unlimited Offline & Background Device Companion for BHAPUMA AI Assistant
 // Delivers realistic, natural conversational Nepali voice notifications via:
 //   1. Cached human Nepali voice clips (CacheStorage / Android native offline cache)
@@ -309,16 +311,47 @@ export function getCoreOfflineNepaliPhrases(): string[] {
   ];
 }
 
+export function getBundledHumanVoiceAssetUrl(
+  phrase: string,
+  gender: 'female' | 'male' = 'female'
+): string | null {
+  const clean = phrase.trim();
+  if (clean === 'Mic activated') {
+    return gender === 'male' ? '/assets/voice/cue_on_male.wav' : '/assets/voice/cue_on_female.wav';
+  }
+  if (clean === 'Mic deactivated') {
+    return gender === 'male' ? '/assets/voice/cue_off_male.wav' : '/assets/voice/cue_off_female.wav';
+  }
+  if (clean === 'मोबाइलको चार्ज पूरा भयो।') {
+    return '/assets/voice/battery_full_ne.wav';
+  }
+  if (clean === 'इन्टरनेट जडान भयो।') {
+    return '/assets/voice/net_on_ne.wav';
+  }
+  if (clean === 'इन्टरनेट जडान छैन।') {
+    return '/assets/voice/net_off_ne.wav';
+  }
+  if (clean === 'नमस्ते हजुर, म भापुमा एआई तयार छु।') {
+    return '/assets/voice/welcome_ne.wav';
+  }
+  return null;
+}
+
 export interface BhapumaNativeBridgeInterface {
   syncCompanionConfig?: (jsonConfig: string) => void;
   speakEnglish?: (text: string) => void;
   speakNepali?: (text: string) => void;
+  stopTts?: () => void;
+  isTtsSpeaking?: () => boolean;
   openNotificationAccessSettings?: () => void;
   startBackgroundCompanion?: () => void;
   requestInitialSetupPermissions?: () => void;
   hasNotificationAccess?: () => boolean;
   cacheOfflineVoiceClip?: (phrase: string, audioDataUrl: string) => void;
   getCompanionStatusJson?: () => string;
+  setCustomServerUrl?: (url: string) => void;
+  getCustomServerUrl?: () => string;
+  reloadBestServer?: () => void;
 }
 
 export function getNativeBridge(): BhapumaNativeBridgeInterface | undefined {
@@ -514,7 +547,7 @@ export async function prewarmOfflineNepaliVoiceCache(
       if (existing) continue;
 
       try {
-        const res = await fetch('/api/ai/tts', {
+        const res = await fetch(resolveApiUrl('/api/ai/tts'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -639,6 +672,23 @@ export async function speakNepaliOfflineAlert(
 ): Promise<void> {
   if (typeof window === 'undefined' || !text.trim()) return;
 
+  const chosenVoice = options?.voiceName || 'Aoede';
+  const gender: 'female' | 'male' =
+    options?.preferredGender ??
+    (/^(Puck|Fenrir|Charon)$/i.test(chosenVoice) ? 'male' : 'female');
+
+  const bundledAsset = getBundledHumanVoiceAssetUrl(text.trim(), gender);
+  if (bundledAsset) {
+    const playedBundled = await playCachedDataUrl(bundledAsset);
+    if (playedBundled) return;
+  }
+
+  const cachedAudio = await readCachedOfflineVoiceAudio(text.trim(), chosenVoice);
+  if (cachedAudio) {
+    const played = await playCachedDataUrl(cachedAudio);
+    if (played) return;
+  }
+
   const nativeBridge = getNativeBridge();
   if (nativeBridge?.speakNepali) {
     try {
@@ -654,17 +704,6 @@ export async function speakNepaliOfflineAlert(
     } catch {
       // fall through
     }
-  }
-
-  const chosenVoice = options?.voiceName || 'Aoede';
-  const gender: 'female' | 'male' =
-    options?.preferredGender ??
-    (/^(Puck|Fenrir|Charon)$/i.test(chosenVoice) ? 'male' : 'female');
-
-  const cachedAudio = await readCachedOfflineVoiceAudio(text.trim(), chosenVoice);
-  if (cachedAudio) {
-    const played = await playCachedDataUrl(cachedAudio);
-    if (played) return;
   }
 
   if (!('speechSynthesis' in window)) return;

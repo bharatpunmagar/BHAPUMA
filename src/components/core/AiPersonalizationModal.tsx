@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react';
-import { Bell, Check, User, Volume2 } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { Bell, Check, LogIn, Play, RefreshCw, Server, User, Volume2 } from 'lucide-react';
 import type { RoshniSettings } from '../../types/roshni';
 import {
   AI_NAME_SUGGESTIONS,
@@ -18,14 +18,27 @@ import {
   prewarmOfflineNepaliVoiceCache,
   requestOneTimeSetupPermissions,
 } from '../../utils/deviceCompanion';
+import { playRoshniVoice, primeMediaAudio } from '../../utils/audioPlayer';
+import {
+  probeRoshniServerHealth,
+  type ServerHealthSnapshot,
+} from '../../utils/serverConnection';
 
 interface AiPersonalizationModalProps {
   initialSettings: RoshniSettings;
+  userEmail?: string | null;
+  authBusy?: boolean;
+  authError?: string | null;
+  onSignInGoogle?: () => Promise<void> | void;
   onComplete: (patch: Partial<RoshniSettings>) => void;
 }
 
 export function AiPersonalizationModal({
   initialSettings,
+  userEmail,
+  authBusy = false,
+  authError = null,
+  onSignInGoogle,
   onComplete,
 }: AiPersonalizationModalProps) {
   const startingGender: AiGender =
@@ -37,6 +50,23 @@ export function AiPersonalizationModal({
   const [voiceName, setVoiceName] = useState<AiVoiceName>(
     initialSettings.voiceName || getDefaultVoiceForGender(startingGender)
   );
+  const [previewingVoice, setPreviewingVoice] = useState(false);
+  const [serverHealth, setServerHealth] = useState<ServerHealthSnapshot | null>(null);
+  const [checkingServer, setCheckingServer] = useState(true);
+
+  const checkServer = async () => {
+    setCheckingServer(true);
+    try {
+      const snap = await probeRoshniServerHealth();
+      setServerHealth(snap);
+    } finally {
+      setCheckingServer(false);
+    }
+  };
+
+  useEffect(() => {
+    void checkServer();
+  }, []);
 
   const handleSelectGender = (nextGender: AiGender) => {
     const resolved = resolvePersonalizationOnGenderChange({
@@ -55,6 +85,26 @@ export function AiPersonalizationModal({
     if (inferredGender !== aiGender) {
       setAiGender(inferredGender);
       setVoiceName(getDefaultVoiceForGender(inferredGender));
+    }
+  };
+
+  const handleVoicePreview = async () => {
+    if (previewingVoice) return;
+    primeMediaAudio();
+    setPreviewingVoice(true);
+    try {
+      const sampleText =
+        aiGender === 'male'
+          ? 'Namaste hajur, ma BHAPUMA AI taiyar chhu.'
+          : 'नमस्ते हजुर, म भापुमा एआई तयार छु।';
+      await playRoshniVoice({
+        text: sampleText,
+        voiceName,
+      });
+    } catch {
+      // fallback already handled inside playRoshniVoice
+    } finally {
+      setPreviewingVoice(false);
     }
   };
 
@@ -83,7 +133,7 @@ export function AiPersonalizationModal({
     >
       <form
         onSubmit={handleSave}
-        className="w-full max-w-[390px] bg-[#e6eefc] dark:bg-[#131b2c] rounded-[28px] shadow-2xl border border-white/60 dark:border-slate-700/60 p-5 space-y-4 my-auto"
+        className="w-full max-w-[390px] bg-[#e6eefc] dark:bg-[#131b2c] rounded-[28px] shadow-2xl border border-white/60 dark:border-slate-700/60 p-4 sm:p-5 space-y-3.5 my-auto"
       >
         <div className="text-center space-y-1.5">
           <div className="mx-auto w-12 h-12 rounded-2xl overflow-hidden bg-[#030612] shadow-md ring-1 ring-blue-300/40 flex items-center justify-center">
@@ -103,8 +153,48 @@ export function AiPersonalizationModal({
             Choose Your Personal AI Assistant
           </h2>
           <p className="text-xs text-slate-600 dark:text-slate-300">
-            Select your AI companion&apos;s gender, custom name, and voice. You can change this anytime in Settings.
+            Select your companion, test the natural voice, sign in optionally, and start immediately.
           </p>
+        </div>
+
+        {/* Live AI Server Status Card */}
+        <div
+          data-testid="setup-server-status-card"
+          className="neu-inset rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-left"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <Server
+              className={`w-4 h-4 shrink-0 ${
+                serverHealth?.online
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-amber-600 dark:text-amber-400'
+              }`}
+            />
+            <div className="min-w-0">
+              <div className="text-[11px] font-bold text-slate-900 dark:text-white truncate">
+                {checkingServer
+                  ? 'Checking BHAPUMA AI Server...'
+                  : serverHealth?.online
+                    ? `Online · ${serverHealth.model || 'Gemini 2.5 Flash'} Active`
+                    : 'Offline Local Mode · Free Bundled Voice Ready'}
+              </div>
+              <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                {serverHealth?.online
+                  ? 'Natural cloud voice & Gemini AI managed securely on server'
+                  : 'Connect internet or configure hosted server in Settings'}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void checkServer()}
+            disabled={checkingServer}
+            aria-label="Retry server check"
+            className="neu-pill px-2.5 py-1 rounded-xl text-[10px] font-bold text-blue-700 dark:text-sky-300 flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-60"
+          >
+            <RefreshCw className={`w-3 h-3 ${checkingServer ? 'animate-spin' : ''}`} />
+            Retry
+          </button>
         </div>
 
         {/* 1. Female AI vs Male AI */}
@@ -184,7 +274,7 @@ export function AiPersonalizationModal({
               onChange={(e) => setAssistantName(e.target.value)}
               placeholder={aiGender === 'male' ? 'ROSHAN' : 'ROSHNI'}
               maxLength={32}
-              className="neu-inset w-full rounded-xl px-3.5 py-2.5 text-sm font-bold text-slate-900 dark:text-white focus:outline-none"
+              className="neu-inset w-full rounded-xl px-3.5 py-2 text-sm font-bold text-slate-900 dark:text-white focus:outline-none"
             />
           </label>
 
@@ -209,29 +299,75 @@ export function AiPersonalizationModal({
           </div>
         </div>
 
-        {/* 3. Voice Selector reusing existing Gemini Voice options */}
-        <label className="block space-y-1">
+        {/* 3. Voice Selector + Instant Realistic Voice Preview */}
+        <div className="space-y-1.5">
           <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
             <Volume2 className="w-3.5 h-3.5 text-blue-600 dark:text-sky-400" />
             Selected Voice ({aiGender === 'male' ? 'Male' : 'Female'})
           </span>
-          <select
-            data-testid="setup-ai-voice-select"
-            value={voiceName}
-            onChange={(e) => setVoiceName(e.target.value as AiVoiceName)}
-            className="neu-inset w-full rounded-xl px-3 py-2.5 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none"
-          >
-            {voiceOptions.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.label}
-              </option>
-            ))}
-          </select>
-        </label>
+          <div className="flex items-center gap-2">
+            <select
+              data-testid="setup-ai-voice-select"
+              value={voiceName}
+              onChange={(e) => setVoiceName(e.target.value as AiVoiceName)}
+              className="neu-inset flex-1 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none"
+            >
+              {voiceOptions.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.label}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              data-testid="setup-voice-preview-btn"
+              disabled={previewingVoice}
+              onClick={() => void handleVoicePreview()}
+              className="neu-pill px-3 py-2 rounded-xl text-[11px] font-bold text-blue-700 dark:text-sky-300 flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-60"
+            >
+              <Play className="w-3.5 h-3.5" />
+              {previewingVoice ? 'Playing...' : 'Test Voice'}
+            </button>
+          </div>
+        </div>
+
+        {/* 4. Optional Google Account Sync right on Startup */}
+        {onSignInGoogle && (
+          <div className="space-y-1.5">
+            {userEmail ? (
+              <div
+                data-testid="setup-google-signedin-badge"
+                className="neu-inset rounded-2xl px-3.5 py-2 text-[11px] font-mono font-bold text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-2"
+              >
+                <span className="truncate">Signed in: {userEmail}</span>
+                <Check className="w-4 h-4 shrink-0" />
+              </div>
+            ) : (
+              <button
+                type="button"
+                data-testid="setup-google-signin-btn"
+                disabled={authBusy}
+                onClick={() => void onSignInGoogle()}
+                className="neu-pill w-full py-2 px-3.5 rounded-2xl text-xs font-bold text-blue-700 dark:text-sky-300 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                {authBusy ? 'Signing in with Google...' : 'Sign in with Google (Optional)'}
+              </button>
+            )}
+            {authError && (
+              <div
+                data-testid="setup-google-auth-error"
+                className="rounded-xl bg-rose-500/15 px-3 py-2 text-[11px] font-semibold text-rose-700 dark:text-rose-300"
+              >
+                {authError}
+              </div>
+            )}
+          </div>
+        )}
 
         <div
           data-testid="setup-offline-voice-note"
-          className="neu-inset rounded-2xl px-3.5 py-2.5 flex items-start gap-2.5 text-left"
+          className="neu-inset rounded-2xl px-3.5 py-2 flex items-start gap-2.5 text-left"
         >
           <Bell className="w-4 h-4 text-blue-600 dark:text-sky-400 shrink-0 mt-0.5" />
           <div className="space-y-0.5">
@@ -239,7 +375,7 @@ export function AiPersonalizationModal({
               One-Time Setup · Offline Nepali Voice Alerts (Free)
             </div>
             <p className="text-[10px] leading-snug text-slate-600 dark:text-slate-300">
-              Natural Nepali clock, battery &amp; internet voice alerts work offline without microphone access. Notification permission is asked once now (never repeatedly).
+              Natural Nepali clock, battery &amp; internet alerts work offline without mic. Notification permission is asked once now.
             </p>
           </div>
         </div>

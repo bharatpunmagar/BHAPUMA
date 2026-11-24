@@ -12,6 +12,7 @@ import type {
 } from '../types/license';
 import { getDeviceDisplayLabel, getPersistentDeviceId } from './deviceIdentity';
 import { getFreshIdToken } from './firebaseClient';
+import { resolveApiUrl } from './serverConnection';
 
 export async function buildAuthHeaders(extra?: Record<string, string>): Promise<Record<string, string>> {
   const [deviceHash, idToken] = await Promise.all([
@@ -31,7 +32,7 @@ export async function buildAuthHeaders(extra?: Record<string, string>): Promise<
 
 export async function fetchEntitlement(): Promise<EntitlementState> {
   const headers = await buildAuthHeaders();
-  const res = await fetch('/api/entitlement', {
+  const res = await fetch(resolveApiUrl('/api/entitlement'), {
     method: 'GET',
     headers,
     credentials: 'include',
@@ -50,7 +51,7 @@ export async function recordTrialHeartbeat(
     return null;
   }
   const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
-  const res = await fetch('/api/license/usage/heartbeat', {
+  const res = await fetch(resolveApiUrl('/api/license/usage/heartbeat'), {
     method: 'POST',
     headers,
     credentials: 'include',
@@ -73,7 +74,7 @@ export async function activateLicenseKeyApi(params: {
 }): Promise<{ ok: boolean; error?: string; entitlement?: EntitlementState; message?: string }> {
   const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
   const deviceLabel = getDeviceDisplayLabel();
-  const res = await fetch('/api/license/activate', {
+  const res = await fetch(resolveApiUrl('/api/license/activate'), {
     method: 'POST',
     headers,
     credentials: 'include',
@@ -106,7 +107,7 @@ export async function submitPaymentRequestApi(payload: {
   entitlement?: EntitlementState;
 }> {
   const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
-  const res = await fetch('/api/payments/request', {
+  const res = await fetch(resolveApiUrl('/api/payments/request'), {
     method: 'POST',
     headers,
     credentials: 'include',
@@ -126,7 +127,7 @@ export async function submitPaymentRequestApi(payload: {
 
 export async function fetchMyPaymentsApi(): Promise<PaymentVerificationRequest[]> {
   const headers = await buildAuthHeaders();
-  const res = await fetch('/api/payments/my', {
+  const res = await fetch(resolveApiUrl('/api/payments/my'), {
     method: 'GET',
     headers,
     credentials: 'include',
@@ -140,7 +141,7 @@ export async function fetchMyPaymentsApi(): Promise<PaymentVerificationRequest[]
 
 export async function fetchAdminOverviewApi(): Promise<AdminOverviewData> {
   const headers = await buildAuthHeaders();
-  const res = await fetch('/api/admin/overview', {
+  const res = await fetch(resolveApiUrl('/api/admin/overview'), {
     method: 'GET',
     headers,
     credentials: 'include',
@@ -160,7 +161,7 @@ export async function adminGenerateKeysApi(payload: {
   assignedToPhone?: string;
 }): Promise<{ keys: LicenseRecord[] }> {
   const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
-  const res = await fetch('/api/admin/keys/generate', {
+  const res = await fetch(resolveApiUrl('/api/admin/keys/generate'), {
     method: 'POST',
     headers,
     credentials: 'include',
@@ -191,7 +192,7 @@ export async function adminUpdateKeyApi(
   }
 ): Promise<{ license: LicenseRecord }> {
   const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
-  const res = await fetch(`/api/admin/keys/${encodeURIComponent(key)}`, {
+  const res = await fetch(resolveApiUrl(`/api/admin/keys/${encodeURIComponent(key)}`), {
     method: 'PATCH',
     headers,
     credentials: 'include',
@@ -212,7 +213,7 @@ export async function adminDecidePaymentApi(
   }
 ): Promise<{ payment: PaymentVerificationRequest; license?: LicenseRecord }> {
   const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
-  const res = await fetch(`/api/admin/payments/${encodeURIComponent(paymentId)}/decision`, {
+  const res = await fetch(resolveApiUrl(`/api/admin/payments/${encodeURIComponent(paymentId)}/decision`), {
     method: 'POST',
     headers,
     credentials: 'include',
@@ -233,7 +234,7 @@ export async function adminSavePlanApi(plan: {
   plans: SubscriptionPlan[];
 }> {
   const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
-  const res = await fetch('/api/admin/plans', {
+  const res = await fetch(resolveApiUrl('/api/admin/plans'), {
     method: 'POST',
     headers,
     credentials: 'include',
@@ -250,7 +251,7 @@ export async function adminSavePremiumPackageApi(payload: {
   description?: string;
 }): Promise<{ premiumPackage: PremiumFeaturesConfig }> {
   const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
-  const res = await fetch('/api/admin/premium-package', {
+  const res = await fetch(resolveApiUrl('/api/admin/premium-package'), {
     method: 'PUT',
     headers,
     credentials: 'include',
@@ -270,7 +271,7 @@ export async function adminManageUserSubscriptionApi(
   }
 ): Promise<{ ok: boolean; users: UserSummaryRecord[] }> {
   const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
-  const res = await fetch(`/api/admin/users/${encodeURIComponent(subjectKey)}/subscription`, {
+  const res = await fetch(resolveApiUrl(`/api/admin/users/${encodeURIComponent(subjectKey)}/subscription`), {
     method: 'POST',
     headers,
     credentials: 'include',
@@ -286,7 +287,7 @@ export async function adminManageUserPremiumApi(
   payload: { action: 'grant' | 'revoke' }
 ): Promise<{ ok: boolean; users: UserSummaryRecord[] }> {
   const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
-  const res = await fetch(`/api/admin/users/${encodeURIComponent(subjectKey)}/premium-features`, {
+  const res = await fetch(resolveApiUrl(`/api/admin/users/${encodeURIComponent(subjectKey)}/premium-features`), {
     method: 'POST',
     headers,
     credentials: 'include',
@@ -301,7 +302,7 @@ export async function adminSaveBrandingApi(branding: Partial<BrandingConfig>): P
   branding: BrandingConfig;
 }> {
   const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
-  const res = await fetch('/api/admin/branding', {
+  const res = await fetch(resolveApiUrl('/api/admin/branding'), {
     method: 'PUT',
     headers,
     credentials: 'include',
@@ -316,7 +317,7 @@ export async function adminSavePaymentSettingsApi(
   payload: Partial<PaymentSettingsConfig> & { resetToDefault?: boolean }
 ): Promise<{ paymentSettings: PaymentSettingsConfig }> {
   const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
-  const res = await fetch('/api/admin/payment-settings', {
+  const res = await fetch(resolveApiUrl('/api/admin/payment-settings'), {
     method: 'PUT',
     headers,
     credentials: 'include',
