@@ -17,6 +17,7 @@ import {
   getDocFromServer,
   getDocs,
   getFirestore,
+  initializeFirestore,
   serverTimestamp,
   setDoc,
   Timestamp,
@@ -78,7 +79,15 @@ let dbInstance: Firestore | null = null;
 
 try {
   appInstance = initializeApp(firebaseConfig);
-  dbInstance = getFirestore(appInstance, firebaseConfig.firestoreDatabaseId);
+  try {
+    dbInstance = initializeFirestore(
+      appInstance,
+      { experimentalAutoDetectLongPolling: true },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    dbInstance = getFirestore(appInstance, firebaseConfig.firestoreDatabaseId);
+  }
   authInstance = getAuth(appInstance);
   void getRedirectResult(authInstance)
     .then((cred) => {
@@ -125,11 +134,23 @@ export function handleFirestoreError(
 // Validate connection to Firestore on initial boot per Firebase skill guidelines
 export async function testFirestoreConnection(): Promise<void> {
   if (!db) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      try {
+        await getDocFromServer(doc(db, 'test', 'connection'));
+      } catch (retryError) {
+        if (
+          retryError instanceof Error &&
+          retryError.message.includes('the client is offline')
+        ) {
+          console.error('Please check your Firebase configuration.');
+        }
+      }
     }
   }
 }
