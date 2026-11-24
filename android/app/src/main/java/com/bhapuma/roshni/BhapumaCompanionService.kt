@@ -71,7 +71,7 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
             lastLowBucket = null
             if (pct >= 100) fullChargeAnnouncedForCycle = true
             if (prev != true && prefs.chargerAlerts) {
-              speakNepali(formatChargerConnectedNepali(pct))
+              speakCompanion(formatChargerConnectedEnglish(pct), isEnglish = true)
             }
           }
           Intent.ACTION_POWER_DISCONNECTED -> {
@@ -81,7 +81,7 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
             lastBatteryPercent = pct
             fullChargeAnnouncedForCycle = false
             if (prev != false && prefs.chargerAlerts) {
-              speakNepali(formatChargerDisconnectedNepali(pct))
+              speakCompanion(formatChargerDisconnectedEnglish(pct), isEnglish = true)
             }
           }
           Intent.ACTION_BATTERY_CHANGED -> {
@@ -105,10 +105,10 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
               if (isCharging) {
                 lastLowBucket = null
                 if (isBatteryFull) fullChargeAnnouncedForCycle = true
-                speakNepali(formatChargerConnectedNepali(pct))
+                speakCompanion(formatChargerConnectedEnglish(pct), isEnglish = true)
               } else {
                 fullChargeAnnouncedForCycle = false
-                speakNepali(formatChargerDisconnectedNepali(pct))
+                speakCompanion(formatChargerDisconnectedEnglish(pct), isEnglish = true)
               }
             }
 
@@ -116,7 +116,7 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
               if (prevCharging == true && (prevPct == null || prevPct < 100)) {
                 fullChargeAnnouncedForCycle = true
                 if (prefs.batteryFullAlerts) {
-                  speakNepali(BATTERY_FULL_NEPALI)
+                  speakCompanion(BATTERY_FULL_ENGLISH, isEnglish = true)
                 }
               }
             } else if (!isCharging) {
@@ -133,7 +133,7 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
                 }
               if (lastLowBucket != bucket) {
                 lastLowBucket = bucket
-                speakNepali(formatLowBatteryNepali(pct))
+                speakCompanion(formatLowBatteryEnglish(pct), isEnglish = true)
               }
             } else if (isCharging || pct > prefs.lowBatteryThreshold) {
               lastLowBucket = null
@@ -149,7 +149,7 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
                 lastAnnouncedHourKey = key
                 val h24 = cal.get(Calendar.HOUR_OF_DAY)
                 val h12 = if (h24 % 12 == 0) 12 else h24 % 12
-                speakNepali("${toNepaliWord(h12)} बज्यो।")
+                speakCompanion("It is $h12 o'clock.", isEnglish = true)
               }
             }
           }
@@ -225,9 +225,9 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
       }
       if (prevOnline != null && prevOnline != nextOnline) {
         if (nextOnline) {
-          speakNepali(INTERNET_CONNECTED_NEPALI)
+          speakCompanion(INTERNET_CONNECTED_ENGLISH, isEnglish = true)
         } else {
-          speakNepali(INTERNET_DISCONNECTED_NEPALI)
+          speakCompanion(INTERNET_DISCONNECTED_ENGLISH, isEnglish = true)
         }
       }
     }
@@ -255,7 +255,7 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
         val text = intent.getStringExtra(EXTRA_SPEAK_TEXT)?.trim()
         val isEnglish = intent.getBooleanExtra(EXTRA_IS_ENGLISH, false)
         val flushQueue = intent.getBooleanExtra(EXTRA_FLUSH, false)
-        if (!text.isNullOrEmpty()) speakNepali(text, isEnglish, flushQueue)
+        if (!text.isNullOrEmpty()) speakCompanion(text, isEnglish, flushQueue)
       }
       ACTION_POWER_EVENT -> {
         val prefs = getCompanionPrefs(this)
@@ -269,10 +269,10 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
             if (connected) {
               lastLowBucket = null
               if (pct >= 100) fullChargeAnnouncedForCycle = true
-              speakNepali(formatChargerConnectedNepali(pct))
+              speakCompanion(formatChargerConnectedEnglish(pct), isEnglish = true)
             } else {
               fullChargeAnnouncedForCycle = false
-              speakNepali(formatChargerDisconnectedNepali(pct))
+              speakCompanion(formatChargerDisconnectedEnglish(pct), isEnglish = true)
             }
           }
         }
@@ -281,7 +281,7 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
         val prefs = getCompanionPrefs(this)
         if (prefs.aiSetupCompleted && prefs.backgroundEnabled && prefs.messageAlerts) {
           val platform = intent.getStringExtra(EXTRA_PLATFORM)?.trim()
-          speakNepali(formatPlatformMessageNepali(platform))
+          speakCompanion(formatPlatformMessageEnglish(platform), isEnglish = true)
         }
       }
     }
@@ -304,9 +304,9 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
 
   override fun onInit(status: Int) {
     if (status == TextToSpeech.SUCCESS) {
-      selectBestNepaliVoice()
+      selectBestEnglishVoice()
       tts?.setPitch(1.0f)
-      tts?.setSpeechRate(0.95f)
+      tts?.setSpeechRate(0.97f)
       tts?.setAudioAttributes(
         AudioAttributes.Builder()
           .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -470,7 +470,7 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
     return score
   }
 
-  private fun speakNepali(text: String, isEnglish: Boolean = false, flushQueue: Boolean = false) {
+  private fun speakCompanion(text: String, isEnglish: Boolean = true, flushQueue: Boolean = false) {
     val clean = text.trim()
     if (clean.isEmpty()) return
 
@@ -497,13 +497,19 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
   }
 
   private fun bundledAssetPathForPhrase(phrase: String): String? {
-    return when (phrase.trim()) {
-      BATTERY_FULL_NEPALI -> "web/assets/voice/battery_full_ne.wav"
-      INTERNET_CONNECTED_NEPALI -> "web/assets/voice/net_on_ne.wav"
-      INTERNET_DISCONNECTED_NEPALI -> "web/assets/voice/net_off_ne.wav"
+    val clean = phrase.trim()
+    val clockMatch = Regex("^It is (1[0-2]|[1-9]) o'clock\\.$", RegexOption.IGNORE_CASE).matchEntire(clean)
+    if (clockMatch != null) {
+      return "web/assets/voice/clock_${clockMatch.groupValues[1]}_en.wav"
+    }
+    return when (clean) {
+      BATTERY_FULL_ENGLISH -> "web/assets/voice/battery_full_en.wav"
+      INTERNET_CONNECTED_ENGLISH -> "web/assets/voice/net_on_en.wav"
+      INTERNET_DISCONNECTED_ENGLISH -> "web/assets/voice/net_off_en.wav"
+      "New message received." -> "web/assets/voice/new_msg_en.wav"
       "Mic activated" -> "web/assets/voice/cue_on_female.wav"
       "Mic deactivated" -> "web/assets/voice/cue_off_female.wav"
-      "नमस्ते हजुर, म भापुमा एआई तयार छु।" -> "web/assets/voice/welcome_ne.wav"
+      "Hello, I am BHAPUMA AI, ready to help you." -> "web/assets/voice/welcome_en.wav"
       else -> null
     }
   }
@@ -647,7 +653,7 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
           NotificationManager.IMPORTANCE_LOW
         ).apply {
           description =
-            "Free offline Nepali voice alerts for clock, battery, internet status, and messages."
+            "Free offline English voice alerts for hourly clock, battery, internet status, and messages."
           setShowBadge(false)
         }
       val mgr = getSystemService(NotificationManager::class.java)
@@ -657,8 +663,8 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
 
   private fun buildForegroundNotification() =
     NotificationCompat.Builder(this, CHANNEL_ID)
-      .setContentTitle("BHAPUMA अफलाइन भ्वाइस अलर्ट")
-      .setContentText("ब्याट्री, घडी र इन्टरनेट नेपाली भ्वाइस अलर्ट सक्रिय छ (माइक आवश्यक छैन)")
+      .setContentTitle("BHAPUMA Companion Active")
+      .setContentText("Free offline English alerts active for clock, battery, internet & messages")
       .setSmallIcon(R.drawable.ic_launcher_roshni)
       .setOngoing(true)
       .setContentIntent(
@@ -718,59 +724,42 @@ class BhapumaCompanionService : Service(), TextToSpeech.OnInitListener {
     const val EXTRA_CONNECTED = "extra_connected"
     const val EXTRA_PLATFORM = "extra_platform"
 
-    private const val BATTERY_FULL_NEPALI = "मोबाइलको चार्ज पूरा भयो।"
-    private const val INTERNET_CONNECTED_NEPALI = "इन्टरनेट जडान भयो।"
-    private const val INTERNET_DISCONNECTED_NEPALI = "इन्टरनेट जडान छैन।"
+    private const val BATTERY_FULL_ENGLISH = "Battery is fully charged."
+    private const val INTERNET_CONNECTED_ENGLISH = "Internet connected."
+    private const val INTERNET_DISCONNECTED_ENGLISH = "Internet disconnected."
 
-    private val NEPALI_WORDS =
-      arrayOf(
-        "शून्य", "एक", "दुई", "तीन", "चार", "पाँच", "छ", "सात", "आठ", "नौ",
-        "दस", "एघार", "बाह्र", "तेह्र", "चौध", "पन्ध्र", "सोह्र", "सत्र", "अठार", "उन्नाइस",
-        "बीस", "एक्काइस", "बाइस", "तेइस", "चौबीस", "पच्चीस", "छब्बीस", "सत्ताइस", "अठ्ठाइस", "उनान्तीस",
-        "तीस", "एकतीस", "बत्तीस", "तेत्तीस", "चौँतीस", "पैंतीस", "छत्तीस", "सैंतीस", "अठतीस", "उनान्चालीस",
-        "चालीस", "एकचालीस", "बयालीस", "त्रिचालीस", "चवालीस", "पैंतालीस", "छयालीस", "सतचालीस", "अठचालीस", "उनान्चास",
-        "पचास", "एकाउन्न", "बाउन्न", "त्रिपन्न", "चउन्न", "पचपन्न", "छपन्न", "सन्ताउन्न", "अन्ठाउन्न", "उनान्साठी",
-        "साठी", "एकसट्ठी", "बयसट्ठी", "त्रिसट्ठी", "चौँसट्ठी", "पैंसट्ठी", "छयसट्ठी", "सतसट्ठी", "अठसट्ठी", "उनान्सत्तर",
-        "सत्तरी", "एकहत्तर", "बहत्तर", "त्रिहत्तर", "चौरहत्तर", "पचहत्तर", "छयहत्तर", "सतहत्तर", "अठहत्तर", "उनासी",
-        "अस्सी", "एकासी", "बयासी", "त्रियासी", "चौरासी", "पचासी", "छयासी", "सतासी", "अठासी", "उनानब्बे",
-        "नब्बे", "एकानब्बे", "बयानब्बे", "त्रियानब्बे", "चौरानब्बे", "पन्चानब्बे", "छयानब्बे", "सन्तानब्बे", "अन्ठानब्बे", "उनान्सय",
-        "सय",
-      )
-
-    fun toNepaliWord(value: Int): String {
-      val clamped = value.coerceIn(0, 100)
-      return NEPALI_WORDS[clamped]
+    fun formatChargerConnectedEnglish(percent: Int): String {
+      val pct = percent.coerceIn(0, 100)
+      if (pct >= 100) return BATTERY_FULL_ENGLISH
+      return "Charger connected. Battery is at $pct percent."
     }
 
-    fun formatChargerConnectedNepali(percent: Int): String {
-      if (percent >= 100) return BATTERY_FULL_NEPALI
-      return "मोबाइल चार्ज हुँदैछ। अहिले ब्याट्री ${toNepaliWord(percent)} प्रतिशत छ।"
+    fun formatChargerDisconnectedEnglish(percent: Int): String {
+      val pct = percent.coerceIn(0, 100)
+      return "Charger disconnected. Battery is at $pct percent."
     }
 
-    fun formatChargerDisconnectedNepali(percent: Int): String {
-      return "चार्जर निकालियो। अहिले ब्याट्री ${toNepaliWord(percent)} प्रतिशत छ।"
+    fun formatLowBatteryEnglish(percent: Int): String {
+      val pct = percent.coerceIn(0, 100)
+      return "Battery is low, $pct percent remaining. Please connect your charger."
     }
 
-    fun formatLowBatteryNepali(percent: Int): String {
-      return "मोबाइलको ब्याट्री कम भयो, ${toNepaliWord(percent)} प्रतिशत मात्र बाँकी छ। कृपया चार्जर जोड्नुहोला।"
-    }
-
-    fun formatPlatformMessageNepali(platform: String?): String {
+    fun formatPlatformMessageEnglish(platform: String?): String {
       val cleaned = platform?.trim().orEmpty()
-      if (cleaned.isEmpty()) return "नयाँ सन्देश आएको छ।"
-      val localized =
+      if (cleaned.isEmpty()) return "New message received."
+      val normalized =
         when (cleaned.lowercase(Locale.ROOT)) {
-          "whatsapp", "whatsapp business" -> "व्हाट्सएप"
-          "messenger", "messenger lite" -> "मेसेन्जर"
-          "facebook" -> "फेसबुक"
-          "instagram" -> "इन्स्टाग्राम"
-          "telegram" -> "टेलिग्राम"
-          "viber" -> "भाइबर"
-          "gmail" -> "जिमेल"
-          "messages", "sms" -> "मेसेज"
+          "whatsapp", "whatsapp business" -> "WhatsApp"
+          "messenger", "messenger lite" -> "Messenger"
+          "facebook" -> "Facebook"
+          "instagram" -> "Instagram"
+          "telegram" -> "Telegram"
+          "viber" -> "Viber"
+          "gmail" -> "Gmail"
+          "messages", "sms" -> "Messages"
           else -> cleaned
         }
-      return "${localized}मा नयाँ सन्देश आएको छ।"
+      return "New message received on $normalized."
     }
 
     private fun cachedFileForPhrase(context: Context, phrase: String): File {

@@ -514,10 +514,10 @@ class MainActivity : AppCompatActivity() {
       <body style="margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:sans-serif;background:#0a1020;color:#ffffff;padding:24px;text-align:center;">
         <h2 style="margin-bottom:8px;">BHAPUMA</h2>
         <p style="font-size:14px;color:#cbd5e1;max-width:300px;margin-bottom:20px;">
-          इन्टरनेट जडान छैन वा सर्भर उपलब्ध छैन। अफलाइन भ्वाइस अलर्ट चलिरहेका छन्।
+          No internet connection or server unavailable. Free offline English voice alerts are active.
         </p>
         <a href="$retryUrl" style="background:#2563eb;color:#fff;padding:12px 24px;border-radius:999px;text-decoration:none;font-weight:bold;">
-          पुनः खोल्नुहोस् (Retry BHAPUMA)
+          Retry BHAPUMA
         </a>
       </body>
       </html>
@@ -625,28 +625,33 @@ class MainActivity : AppCompatActivity() {
   }
 
   /**
-   * Requests essential non-microphone companion permissions ONCE during initial setup.
-   * Microphone permission is NOT requested here because clock, battery & internet alerts do not need it.
+   * Requests ALL essential runtime permissions (Notifications, Microphone, Camera, Location)
+   * together right during initial setup so users don't get interrupted later.
    */
-  private fun requestInitialSetupPermissionsOnce() {
+  private fun requestInitialSetupPermissionsOnce(force: Boolean = false) {
     val sp = getSharedPreferences(COMPANION_PREFS_NAME, MODE_PRIVATE)
-    if (sp.getBoolean("initialPermissionsPrompted", false)) {
+    if (!force && sp.getBoolean("initialAllPermissionsPrompted", false)) {
       return
     }
-    sp.edit().putBoolean("initialPermissionsPrompted", true).apply()
+    sp.edit().putBoolean("initialAllPermissionsPrompted", true).apply()
 
-    val permissions = mutableListOf<String>()
+    val candidates = mutableListOf(
+      Manifest.permission.RECORD_AUDIO,
+      Manifest.permission.CAMERA,
+      Manifest.permission.ACCESS_FINE_LOCATION,
+      Manifest.permission.ACCESS_COARSE_LOCATION
+    )
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-      if (
-        ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
-          PackageManager.PERMISSION_GRANTED
-      ) {
-        permissions.add(Manifest.permission.POST_NOTIFICATIONS)
-      }
+      candidates.add(Manifest.permission.POST_NOTIFICATIONS)
     }
 
-    if (permissions.isNotEmpty()) {
-      companionPermissionLauncher.launch(permissions.toTypedArray())
+    val missing =
+      candidates.filter { perm ->
+        ContextCompat.checkSelfPermission(this, perm) != PackageManager.PERMISSION_GRANTED
+      }
+
+    if (missing.isNotEmpty()) {
+      companionPermissionLauncher.launch(missing.toTypedArray())
     }
   }
 
@@ -665,7 +670,36 @@ class MainActivity : AppCompatActivity() {
 
     @JavascriptInterface
     fun requestInitialSetupPermissions() {
-      runOnUiThread { requestInitialSetupPermissionsOnce() }
+      runOnUiThread { requestInitialSetupPermissionsOnce(force = false) }
+    }
+
+    @JavascriptInterface
+    fun requestAllSetupPermissionsNow() {
+      runOnUiThread { requestInitialSetupPermissionsOnce(force = true) }
+    }
+
+    @JavascriptInterface
+    fun getPermissionStatusJson(): String {
+      val notifOk =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+          ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        } else {
+          true
+        }
+      val micOk =
+        ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) ==
+          PackageManager.PERMISSION_GRANTED
+      val camOk =
+        ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) ==
+          PackageManager.PERMISSION_GRANTED
+      val locOk =
+        ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_FINE_LOCATION) ==
+          PackageManager.PERMISSION_GRANTED ||
+          ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+          PackageManager.PERMISSION_GRANTED
+      val listenerOk = isNotificationListenerEnabled()
+      return """{"notifications":$notifOk,"microphone":$micOk,"camera":$camOk,"location":$locOk,"notificationListener":$listenerOk}"""
     }
 
     @JavascriptInterface

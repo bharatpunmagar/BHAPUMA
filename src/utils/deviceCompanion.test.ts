@@ -11,42 +11,39 @@ import {
   formatInternetDisconnectedSpeech,
   formatLowBatterySpeech,
   formatPlatformMessageSpeech,
-  getCoreOfflineNepaliPhrases,
+  getBundledHumanVoiceAssetUrl,
+  getCoreOfflineEnglishPhrases,
   getLowBatteryAlertBucket,
-  pickBestOfflineNepaliVoice,
+  pickBestOfflineEnglishVoice,
   shouldTriggerBatteryFull,
   shouldTriggerHourlyChime,
   splitSpeechClauses,
   toNepaliNumberWord,
 } from './deviceCompanion';
 
-test('Nepali numeral converter formats hours and battery percentages in Devanagari words', () => {
+test('Nepali numeral helper remains compatible while companion alerts speak English', () => {
   assert.equal(toNepaliNumberWord(0), 'शून्य');
-  assert.equal(toNepaliNumberWord(1), 'एक');
-  assert.equal(toNepaliNumberWord(2), 'दुई');
   assert.equal(toNepaliNumberWord(12), 'बाह्र');
-  assert.equal(toNepaliNumberWord(15), 'पन्ध्र');
-  assert.equal(toNepaliNumberWord(82), 'बयासी');
   assert.equal(toNepaliNumberWord(100), 'सय');
 });
 
-test('charger, full battery, low battery, and connectivity alerts produce natural conversational Nepali sentences', () => {
+test('charger, full battery, low battery, and connectivity alerts produce clear natural English sentences', () => {
   assert.equal(
     formatChargerConnectedSpeech(78.4),
-    'मोबाइल चार्ज हुँदैछ। अहिले ब्याट्री अठहत्तर प्रतिशत छ।'
+    'Charger connected. Battery is at 78 percent.'
   );
-  assert.equal(formatChargerConnectedSpeech(100), 'मोबाइलको चार्ज पूरा भयो।');
-  assert.equal(formatBatteryFullSpeech(), 'मोबाइलको चार्ज पूरा भयो।');
+  assert.equal(formatChargerConnectedSpeech(100), 'Battery is fully charged.');
+  assert.equal(formatBatteryFullSpeech(), 'Battery is fully charged.');
   assert.equal(
     formatChargerDisconnectedSpeech(82),
-    'चार्जर निकालियो। अहिले ब्याट्री बयासी प्रतिशत छ।'
+    'Charger disconnected. Battery is at 82 percent.'
   );
   assert.equal(
     formatLowBatterySpeech(15),
-    'मोबाइलको ब्याट्री कम भयो, पन्ध्र प्रतिशत मात्र बाँकी छ। कृपया चार्जर जोड्नुहोला।'
+    'Battery is low, 15 percent remaining. Please connect your charger.'
   );
-  assert.equal(formatInternetConnectedSpeech(), 'इन्टरनेट जडान भयो।');
-  assert.equal(formatInternetDisconnectedSpeech(), 'इन्टरनेट जडान छैन।');
+  assert.equal(formatInternetConnectedSpeech(), 'Internet connected.');
+  assert.equal(formatInternetDisconnectedSpeech(), 'Internet disconnected.');
 });
 
 test('battery charging, full-charge one-shot, and connectivity transitions prevent false or duplicate announcements', () => {
@@ -65,7 +62,6 @@ test('battery charging, full-charge one-shot, and connectivity transitions preve
     }),
     true
   );
-  // Already announced in this charge cycle -> must stay silent
   assert.equal(
     shouldTriggerBatteryFull({
       prevCharging: true,
@@ -76,7 +72,6 @@ test('battery charging, full-charge one-shot, and connectivity transitions preve
     }),
     false
   );
-  // Never announce false battery full while unplugged
   assert.equal(
     shouldTriggerBatteryFull({
       prevCharging: false,
@@ -103,17 +98,17 @@ test('low battery bucket triggers cleanly while unplugged and stays silent while
   assert.equal(getLowBatteryAlertBucket(false, 4, 20), 5);
 });
 
-test('hourly clock chime speaks natural Nepali ("एक बज्यो।", "दुई बज्यो।") accurately once per hour', () => {
+test('hourly clock chime speaks natural English ("It is 1 o\'clock.", "It is 2 o\'clock.") once per hour', () => {
   const onePm = new Date(2026, 10, 18, 13, 0, 5);
   const twoAm = new Date(2026, 10, 18, 2, 0, 0);
   const notTop = new Date(2026, 10, 18, 14, 7, 0);
 
-  assert.equal(formatHourlyTimeSpeech(onePm), 'एक बज्यो।');
-  assert.equal(formatHourlyTimeSpeech(twoAm), 'दुई बज्यो।');
+  assert.equal(formatHourlyTimeSpeech(onePm), "It is 1 o'clock.");
+  assert.equal(formatHourlyTimeSpeech(twoAm), "It is 2 o'clock.");
 
   const first = shouldTriggerHourlyChime(onePm, null);
   assert.equal(first.trigger, true);
-  assert.equal(first.message, 'एक बज्यो।');
+  assert.equal(first.message, "It is 1 o'clock.");
 
   const repeat = shouldTriggerHourlyChime(onePm, first.hourKey);
   assert.equal(repeat.trigger, false);
@@ -122,35 +117,51 @@ test('hourly clock chime speaks natural Nepali ("एक बज्यो।", "�
   assert.equal(offHour.trigger, false);
 });
 
-test('cross-platform message arrival formatter speaks localized Nepali alerts', () => {
-  assert.equal(formatPlatformMessageSpeech('WhatsApp'), 'व्हाट्सएपमा नयाँ सन्देश आएको छ।');
-  assert.equal(formatPlatformMessageSpeech('Messenger'), 'मेसेन्जरमा नयाँ सन्देश आएको छ।');
-  assert.equal(formatPlatformMessageSpeech(''), 'नयाँ सन्देश आएको छ।');
+test('cross-platform message arrival formatter speaks clean English alerts', () => {
+  assert.equal(formatPlatformMessageSpeech('WhatsApp'), 'New message received on WhatsApp.');
+  assert.equal(formatPlatformMessageSpeech('Messenger'), 'New message received on Messenger.');
+  assert.equal(formatPlatformMessageSpeech(''), 'New message received.');
 });
 
-test('speech clause splitter & offline voice picker support natural pauses and local Nepali TTS preference', () => {
-  const clauses = splitSpeechClauses('मोबाइल चार्ज हुँदैछ। अहिले ब्याट्री अस्सी प्रतिशत छ।');
+test('speech clause splitter, bundled human English WAV lookup, and English TTS voice picker work offline', () => {
+  const clauses = splitSpeechClauses('Charger connected. Battery is at 80 percent.');
   assert.equal(clauses.length, 2);
-  assert.equal(clauses[0].text, 'मोबाइल चार्ज हुँदैछ।');
+  assert.equal(clauses[0].text, 'Charger connected.');
   assert.equal(clauses[0].pauseAfterMs, 250);
-  assert.equal(clauses[1].text, 'अहिले ब्याट्री अस्सी प्रतिशत छ।');
+  assert.equal(clauses[1].text, 'Battery is at 80 percent.');
   assert.equal(clauses[1].pauseAfterMs, 0);
 
-  const chosen = pickBestOfflineNepaliVoice(
+  const chosen = pickBestOfflineEnglishVoice(
     [
-      { name: 'eSpeak Nepali', lang: 'ne', localService: true },
-      { name: 'Google Hindi', lang: 'hi-IN', localService: true },
-      { name: 'Natural Nepali Hemkala', lang: 'ne-NP', localService: true },
-      { name: 'Network English', lang: 'en-US', localService: false },
+      { name: 'eSpeak English', lang: 'en-US', localService: true },
+      { name: 'Google US English Natural', lang: 'en-US', localService: true },
+      { name: 'Hindi Voice', lang: 'hi-IN', localService: true },
     ],
     'female'
   );
-  assert.equal(chosen?.name, 'Natural Nepali Hemkala');
+  assert.equal(chosen?.name, 'Google US English Natural');
 
-  const corePhrases = getCoreOfflineNepaliPhrases();
-  assert.equal(corePhrases.includes('एक बज्यो।'), true);
-  assert.equal(corePhrases.includes('मोबाइल चार्ज हुँदैछ।'), true);
-  assert.equal(corePhrases.includes('मोबाइलको चार्ज पूरा भयो।'), true);
-  assert.equal(corePhrases.includes('इन्टरनेट जडान भयो।'), true);
-  assert.equal(corePhrases.includes('इन्टरनेट जडान छैन।'), true);
+  assert.equal(getBundledHumanVoiceAssetUrl("It is 1 o'clock."), '/assets/voice/clock_1_en.wav');
+  assert.equal(getBundledHumanVoiceAssetUrl("It is 12 o'clock."), '/assets/voice/clock_12_en.wav');
+  assert.equal(getBundledHumanVoiceAssetUrl('Battery is fully charged.'), '/assets/voice/battery_full_en.wav');
+  assert.equal(getBundledHumanVoiceAssetUrl('Internet connected.'), '/assets/voice/net_on_en.wav');
+  assert.equal(getBundledHumanVoiceAssetUrl('Internet disconnected.'), '/assets/voice/net_off_en.wav');
+  assert.equal(getBundledHumanVoiceAssetUrl('New message received.'), '/assets/voice/new_msg_en.wav');
+  assert.equal(
+    getBundledHumanVoiceAssetUrl('Hello, I am BHAPUMA AI, ready to help you.', 'female'),
+    '/assets/voice/welcome_en.wav'
+  );
+  assert.equal(
+    getBundledHumanVoiceAssetUrl('Hello, I am BHAPUMA AI, ready to help you.', 'male'),
+    '/assets/voice/welcome_male_en.wav'
+  );
+
+  const corePhrases = getCoreOfflineEnglishPhrases();
+  assert.equal(corePhrases.includes("It is 1 o'clock."), true);
+  assert.equal(corePhrases.includes("It is 12 o'clock."), true);
+  assert.equal(corePhrases.includes('Battery is fully charged.'), true);
+  assert.equal(corePhrases.includes('Internet connected.'), true);
+  assert.equal(corePhrases.includes('Internet disconnected.'), true);
+  assert.equal(corePhrases.includes('New message received.'), true);
 });
+

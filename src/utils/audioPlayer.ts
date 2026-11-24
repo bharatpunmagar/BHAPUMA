@@ -442,7 +442,7 @@ async function speakFallback(
   const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
   let chosenVoice: SpeechSynthesisVoice | undefined;
 
-  if (langHint.startsWith('en') && !/[\u0900-\u097F]/.test(spoken)) {
+  if (!isNepaliOrHindi) {
     const matcher =
       gender === 'male'
         ? /male|david|mark|daniel|alex|george|google/i
@@ -458,7 +458,7 @@ async function speakFallback(
         : undefined) ||
       voices.find((v) => /^en/i.test(v.lang) && v.localService !== false && matcher.test(v.name)) ||
       voices.find((v) => /^en/i.test(v.lang) && matcher.test(v.name));
-  } else if (isNepaliOrHindi) {
+  } else {
     chosenVoice =
       (isOnline
         ? voices.find(
@@ -482,7 +482,7 @@ async function speakFallback(
 
   const clauses = splitSpeechClauses(spoken);
   const items = clauses.length > 0 ? clauses : [{ text: spoken, pauseAfterMs: 0 }];
-  const resolvedLang = chosenVoice?.lang || (isNepaliOrHindi ? 'ne-NP' : langHint);
+  const resolvedLang = chosenVoice?.lang || (isNepaliOrHindi ? 'ne-NP' : 'en-US');
 
   for (let idx = 0; idx < items.length; idx++) {
     const clause = items[idx];

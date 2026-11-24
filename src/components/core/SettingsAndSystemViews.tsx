@@ -563,14 +563,14 @@ export function SettingsView({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-              Free Unlimited Offline &amp; Background Alerts (Natural Nepali Voice)
+              Free Unlimited Offline &amp; Background Alerts (Natural English Voice)
             </h2>
             <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
               Free for everyone · zero 10-min trial usage · no microphone needed. Android background execution follows system battery/notification rules.
             </p>
           </div>
           <span className="neu-pill px-2.5 py-1 rounded-full text-[10px] font-extrabold text-emerald-700 dark:text-emerald-300">
-            FREE · OFFLINE NEPALI
+            FREE · OFFLINE ENGLISH
           </span>
         </div>
 
@@ -583,32 +583,32 @@ export function SettingsView({
             },
             {
               key: 'chargerVoiceAlerts' as const,
-              label: 'Charger Connect / Disconnect Nepali Voice ("मोबाइल चार्ज हुँदैछ।")',
+              label: 'Charger Connect / Disconnect English Voice ("Charger connected...")',
               defaultVal: true,
             },
             {
               key: 'batteryFullAlerts' as const,
-              label: 'Battery Full 100% Nepali Voice ("मोबाइलको चार्ज पूरा भयो।")',
+              label: 'Battery Full 100% English Voice ("Battery is fully charged.")',
               defaultVal: true,
             },
             {
               key: 'lowBatteryAlerts' as const,
-              label: 'Low Battery Nepali Warning (Even When App Is Off)',
+              label: 'Low Battery English Warning (Even When App Is Off)',
               defaultVal: true,
             },
             {
               key: 'hourlyTimeAlerts' as const,
-              label: 'Hourly Clock Nepali Chime ("एक बज्यो।", "दुई बज्यो।")',
+              label: 'Hourly Clock English Chime ("It is 1 o\'clock.", "It is 2 o\'clock.")',
               defaultVal: true,
             },
             {
               key: 'connectivityAlerts' as const,
-              label: 'Internet Connect / Disconnect Voice ("इन्टरनेट जडान भयो / छैन।")',
+              label: 'Internet Connect / Disconnect Voice ("Internet connected / disconnected.")',
               defaultVal: true,
             },
             {
               key: 'messageArrivalAlerts' as const,
-              label: 'Incoming Message Nepali Voice Alert Across All Platforms',
+              label: 'Incoming Message English Voice Alert Across All Platforms',
               defaultVal: true,
             },
           ].map((item) => {
@@ -750,10 +750,10 @@ export function SettingsView({
             className="neu-pill px-3 py-2 rounded-xl text-[11px] font-bold text-blue-700 dark:text-sky-300 cursor-pointer disabled:opacity-60"
           >
             {cachingVoices
-              ? 'Caching Nepali Clips...'
+              ? 'Caching English Clips...'
               : cacheCount !== null
                 ? `Offline Voice Cache (${cacheCount})`
-                : 'Cache Nepali Voice Offline'}
+                : 'Cache English Voice Offline'}
           </button>
 
           <button

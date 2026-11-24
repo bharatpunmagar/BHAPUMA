@@ -129,7 +129,9 @@ export function buildOfflineAssistantReply(params: {
   const aiName = params.assistantName.trim() || 'ROSHNI';
   const boss = params.userName.trim() || 'Boss';
   const now = params.now ?? new Date();
-  const isEnglish = params.language === 'English';
+  const hasDevanagari = /[\u0900-\u097F]/.test(q);
+  const hasNepaliRoman = /\b(hajur|kati|bajyo|samaya|bhayo|chha|garau|kholo|kinnuhos|maile|timro|tapai|aaj|tarikh)\b/i.test(lower);
+  const isEnglish = params.language === 'English' || (!hasDevanagari && !hasNepaliRoman);
 
   // Enforce strict separation even offline: Subscription features remain locked for Free users
   const intent = detectVoiceStudioIntent(q);
@@ -151,8 +153,8 @@ export function buildOfflineAssistantReply(params: {
     return {
       gate: 'PREMIUM_REQUIRED',
       text: isEnglish
-        ? `This Creation Studio is locked. Purchase any Subscription Plan or activate a License Key in License & Subscription to unlock all 18 features.`
-        : `Hajur ${boss}, yo Creation Studio locked chha. Kunaipani Subscription Plan kinnuhos wa License Key active garnuhos — sabai 18 features khulchha.`,
+        ? `This Creation Studio is locked. Purchase any Subscription Plan or activate a License Key in License & Subscription to unlock all features.`
+        : `Hajur ${boss}, yo Creation Studio locked chha. Kunaipani Subscription Plan kinnuhos wa License Key active garnuhos — sabai features khulchha.`,
     };
   }
 
@@ -162,7 +164,7 @@ export function buildOfflineAssistantReply(params: {
     return {
       text: isEnglish
         ? `The current time is ${timeStr}.`
-        : `Hajur ${boss}, aile ${timeStr} bhayo.`,
+        : `Hajur ${boss}, the current time is ${timeStr}.`,
     };
   }
 
@@ -177,7 +179,7 @@ export function buildOfflineAssistantReply(params: {
     return {
       text: isEnglish
         ? `Today is ${dateStr}.`
-        : `Hajur ${boss}, aaj ${dateStr} ho.`,
+        : `Today is ${dateStr}.`,
     };
   }
 
@@ -187,19 +189,16 @@ export function buildOfflineAssistantReply(params: {
       const pct = Math.round(params.batteryPercent);
       const stateText = params.batteryCharging ? 'charging' : 'not charging';
       return {
-        text: isEnglish
-          ? `Battery is at ${pct} percent and currently ${stateText}.`
-          : pct >= 100 && params.batteryCharging
-            ? `हजुर ${boss}, मोबाइलको चार्ज पूरा भयो।`
+        text:
+          pct >= 100 && params.batteryCharging
+            ? 'Battery is fully charged.'
             : params.batteryCharging
-              ? `हजुर ${boss}, मोबाइल चार्ज हुँदैछ। अहिले ब्याट्री ${pct}% छ।`
-              : `हजुर ${boss}, ब्याट्री ${pct}% छ र अहिले चार्जर जोडिएको छैन।`,
+              ? `Charger connected. Battery is at ${pct} percent.`
+              : `Battery is at ${pct} percent and currently ${stateText}.`,
       };
     }
     return {
-      text: isEnglish
-        ? 'Offline mode active. Battery monitor will announce automatically when you plug or unplug the charger.'
-        : `हजुर ${boss}, चार्जर जोड्दा वा निकाल्दा म आफैँ नेपालीमा ब्याट्रीको जानकारी दिनेछु।`,
+      text: 'Offline English mode is active. Battery monitor will announce automatically when you plug or unplug the charger.',
     };
   }
 
@@ -207,7 +206,7 @@ export function buildOfflineAssistantReply(params: {
   const mathAns = evaluateOfflineMath(q);
   if (mathAns !== null) {
     return {
-      text: isEnglish ? `The answer is ${mathAns}.` : `Hajur ${boss}, answer ${mathAns} hunchha.`,
+      text: isEnglish ? `The answer is ${mathAns}.` : `Answer ${mathAns} hunchha.`,
     };
   }
 
@@ -218,26 +217,20 @@ export function buildOfflineAssistantReply(params: {
       .map((m) => `${m.title}: ${m.content}`)
       .join(' | ');
     return {
-      text: isEnglish
-        ? `Here from your offline memories: ${snippet}`
-        : `Hajur ${boss}, offline Yaadein bata: ${snippet}`,
+      text: `Here from your offline memories: ${snippet}`,
     };
   }
 
   // Identity & Greetings
   if (/\b(hi|hello|namaste|namaskar|hey|who are you|ko ho|timro naam|your name)\b/i.test(lower)) {
     return {
-      text: isEnglish
-        ? `Hello ${boss}, I am ${aiName} from BHAPUMA, running in offline mode. Voice commands, chat, time, math, and battery/message alerts are ready!`
-        : `Namaste ${boss}! Ma ${aiName} (BHAPUMA) offline mode ma ready chhu. Tapai Voice Command ra Chat data nabhaeko bela pani chalauna saknuhunchha.`,
+      text: `Hello ${boss}, I am ${aiName} from BHAPUMA, running in offline mode. Voice commands, chat, time, math, and English battery and clock alerts are ready.`,
     };
   }
 
   // Generic offline conversational response
   const ruleCount = params.rules?.length ?? 0;
   return {
-    text: isEnglish
-      ? `${aiName} Offline Mode: I heard "${q}". You can ask for the time, date, battery, math calculations, timers, flashlight, or activate your License Key for full online & studio tools.`
-      : `Hajur ${boss} (Offline Mode): Maile "${q}" sune. Data nabhaeko bela pani ma time, date, battery, hisab (math), timer, flashlight ra offline voice/chat chalauchhu${ruleCount > 0 ? ` (${ruleCount} saved rules active)` : ''}. Sabai full features ko lagi License Key active garnuhos.`,
+    text: `${aiName} Offline Mode: I heard "${q}". Ask for time, date, battery, math, timers, or activate your License Key for full online and studio features${ruleCount > 0 ? ` (${ruleCount} saved rules active)` : ''}.`,
   };
 }

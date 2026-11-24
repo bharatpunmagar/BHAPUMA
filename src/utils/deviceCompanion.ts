@@ -36,8 +36,8 @@ export interface CompanionAlertEvent {
   timestamp: string;
 }
 
-const OFFLINE_VOICE_CACHE_NAME = 'bhapuma-offline-nepali-voice-v1';
-const ONE_TIME_PERMS_KEY = 'bhapuma_one_time_setup_perms_v1';
+const OFFLINE_VOICE_CACHE_NAME = 'bhapuma-offline-english-voice-v2';
+const ONE_TIME_PERMS_KEY = 'bhapuma_one_time_setup_perms_v2';
 const memoryVoiceClipCache = new Map<string, string>();
 let prewarmInProgress = false;
 
@@ -55,20 +55,20 @@ const NEPALI_NUMBERS_0_TO_100: readonly string[] = [
   'सय',
 ];
 
-const NEPALI_APP_NAMES: Record<string, string> = {
-  whatsapp: 'व्हाट्सएप',
-  'whatsapp business': 'व्हाट्सएप',
-  messenger: 'मेसेन्जर',
-  'messenger lite': 'मेसेन्जर',
-  facebook: 'फेसबुक',
-  instagram: 'इन्स्टाग्राम',
-  telegram: 'टेलिग्राम',
-  viber: 'भाइबर',
-  gmail: 'जिमेल',
-  messages: 'मेसेज',
-  sms: 'एसएमएस',
-  snapchat: 'स्न्यापच्याट',
-  discord: 'डिस्कर्ड',
+const ENGLISH_APP_NAMES: Record<string, string> = {
+  whatsapp: 'WhatsApp',
+  'whatsapp business': 'WhatsApp',
+  messenger: 'Messenger',
+  'messenger lite': 'Messenger',
+  facebook: 'Facebook',
+  instagram: 'Instagram',
+  telegram: 'Telegram',
+  viber: 'Viber',
+  gmail: 'Gmail',
+  messages: 'Messages',
+  sms: 'SMS',
+  snapchat: 'Snapchat',
+  discord: 'Discord',
 };
 
 export function clampBatteryPercent(percent: number): number {
@@ -82,7 +82,7 @@ export function toNepaliNumberWord(value: number): string {
 }
 
 export function formatBatteryFullSpeech(): string {
-  return 'मोबाइलको चार्ज पूरा भयो।';
+  return 'Battery is fully charged.';
 }
 
 export function formatChargerConnectedSpeech(percent: number): string {
@@ -90,31 +90,31 @@ export function formatChargerConnectedSpeech(percent: number): string {
   if (pct >= 100) {
     return formatBatteryFullSpeech();
   }
-  return `मोबाइल चार्ज हुँदैछ। अहिले ब्याट्री ${toNepaliNumberWord(pct)} प्रतिशत छ।`;
+  return `Charger connected. Battery is at ${pct} percent.`;
 }
 
 export function formatChargerDisconnectedSpeech(percent: number): string {
   const pct = clampBatteryPercent(percent);
-  return `चार्जर निकालियो। अहिले ब्याट्री ${toNepaliNumberWord(pct)} प्रतिशत छ।`;
+  return `Charger disconnected. Battery is at ${pct} percent.`;
 }
 
 export function formatLowBatterySpeech(percent: number): string {
   const pct = clampBatteryPercent(percent);
-  return `मोबाइलको ब्याट्री कम भयो, ${toNepaliNumberWord(pct)} प्रतिशत मात्र बाँकी छ। कृपया चार्जर जोड्नुहोला।`;
+  return `Battery is low, ${pct} percent remaining. Please connect your charger.`;
 }
 
 export function formatHourlyTimeSpeech(date: Date): string {
   const hour24 = date.getHours();
   const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
-  return `${toNepaliNumberWord(hour12)} बज्यो।`;
+  return `It is ${hour12} o'clock.`;
 }
 
 export function formatInternetConnectedSpeech(): string {
-  return 'इन्टरनेट जडान भयो।';
+  return 'Internet connected.';
 }
 
 export function formatInternetDisconnectedSpeech(): string {
-  return 'इन्टरनेट जडान छैन।';
+  return 'Internet disconnected.';
 }
 
 export function formatPlatformMessageSpeech(platform?: string): string {
@@ -123,10 +123,10 @@ export function formatPlatformMessageSpeech(platform?: string): string {
     .replace(/\s+/g, ' ')
     .slice(0, 40);
   if (!cleaned) {
-    return 'नयाँ सन्देश आएको छ।';
+    return 'New message received.';
   }
-  const localized = NEPALI_APP_NAMES[cleaned.toLowerCase()] || cleaned;
-  return `${localized}मा नयाँ सन्देश आएको छ।`;
+  const normalized = ENGLISH_APP_NAMES[cleaned.toLowerCase()] || cleaned;
+  return `New message received on ${normalized}.`;
 }
 
 export function detectChargingTransition(
@@ -253,6 +253,45 @@ export interface VoicePickCandidate {
 }
 
 /**
+ * Selects the best natural-sounding offline English voice (prioritizing local non-eSpeak voices).
+ */
+export function pickBestOfflineEnglishVoice<T extends VoicePickCandidate>(
+  voices: T[],
+  preferredGender: 'female' | 'male' = 'female'
+): T | undefined {
+  if (!voices || voices.length === 0) return undefined;
+  const genderPattern =
+    preferredGender === 'male'
+      ? /male|david|mark|daniel|alex|george|google/i
+      : /female|aria|jenny|samantha|zira|natural|google/i;
+  const avoidRobotic = /espeak|pico|flite/i;
+
+  const scoreVoice = (v: T): number => {
+    const lang = (v.lang || '').toLowerCase();
+    const name = v.name || '';
+    if (!/^en([-_]|$)/.test(lang)) return -1;
+
+    let score = /^en[-_](us|gb)/.test(lang) ? 95 : 70;
+    if (v.localService !== false) score += 35;
+    if (/neural|natural|enhanced|wavenet|google/i.test(name)) score += 25;
+    if (genderPattern.test(name)) score += 12;
+    if (avoidRobotic.test(name)) score -= 80;
+    return score;
+  };
+
+  let best: T | undefined;
+  let bestScore = -1;
+  for (const v of voices) {
+    const s = scoreVoice(v);
+    if (s > bestScore) {
+      bestScore = s;
+      best = v;
+    }
+  }
+  return best;
+}
+
+/**
  * Selects the best natural-sounding offline Nepali (ne-NP) or Devanagari (hi-IN) voice.
  * Prioritizes local/offline voices so notifications work with zero internet dependency.
  */
@@ -296,19 +335,21 @@ export function pickBestOfflineNepaliVoice<T extends VoicePickCandidate>(
   return best;
 }
 
-export function getCoreOfflineNepaliPhrases(): string[] {
-  const hourly = Array.from({ length: 12 }, (_, idx) => `${toNepaliNumberWord(idx + 1)} बज्यो।`);
+export function getCoreOfflineEnglishPhrases(): string[] {
+  const hourly = Array.from({ length: 12 }, (_, idx) => `It is ${idx + 1} o'clock.`);
   return [
     ...hourly,
-    'मोबाइल चार्ज हुँदैछ।',
     formatBatteryFullSpeech(),
-    'चार्जर निकालियो।',
     formatInternetConnectedSpeech(),
     formatInternetDisconnectedSpeech(),
-    'नयाँ सन्देश आएको छ।',
-    'हजुर, भन्नुहोस्। म तयार छु।',
-    'समयको जानकारी र सिस्टम अलर्ट अफलाइन चलिरहेको छ।',
+    'New message received.',
+    'Hello, I am BHAPUMA AI, ready to help you.',
   ];
+}
+
+// Backward-compatible export preserving existing caller imports
+export function getCoreOfflineNepaliPhrases(): string[] {
+  return getCoreOfflineEnglishPhrases();
 }
 
 export function getBundledHumanVoiceAssetUrl(
@@ -322,19 +363,38 @@ export function getBundledHumanVoiceAssetUrl(
   if (clean === 'Mic deactivated') {
     return gender === 'male' ? '/assets/voice/cue_off_male.wav' : '/assets/voice/cue_off_female.wav';
   }
-  if (clean === 'मोबाइलको चार्ज पूरा भयो।') {
-    return '/assets/voice/battery_full_ne.wav';
+  if (clean === 'Hello, I am BHAPUMA AI, ready to help you.') {
+    return gender === 'male'
+      ? '/assets/voice/welcome_male_en.wav'
+      : '/assets/voice/welcome_en.wav';
   }
-  if (clean === 'इन्टरनेट जडान भयो।') {
-    return '/assets/voice/net_on_ne.wav';
+  if (clean === 'Battery is fully charged.') {
+    return '/assets/voice/battery_full_en.wav';
   }
-  if (clean === 'इन्टरनेट जडान छैन।') {
-    return '/assets/voice/net_off_ne.wav';
+  if (clean === 'Internet connected.') {
+    return '/assets/voice/net_on_en.wav';
   }
-  if (clean === 'नमस्ते हजुर, म भापुमा एआई तयार छु।') {
-    return '/assets/voice/welcome_ne.wav';
+  if (clean === 'Internet disconnected.') {
+    return '/assets/voice/net_off_en.wav';
+  }
+  if (clean === 'New message received.') {
+    return '/assets/voice/new_msg_en.wav';
+  }
+  const clockMatch = clean.match(/^It is (1[0-2]|[1-9]) o'clock\.$/i);
+  if (clockMatch) {
+    return `/assets/voice/clock_${clockMatch[1]}_en.wav`;
   }
   return null;
+}
+
+export type PermissionCheckState = 'granted' | 'denied' | 'prompt' | 'unsupported';
+
+export interface SetupPermissionStatus {
+  notifications: PermissionCheckState;
+  microphone: PermissionCheckState;
+  camera: PermissionCheckState;
+  location: PermissionCheckState;
+  notificationListener: PermissionCheckState;
 }
 
 export interface BhapumaNativeBridgeInterface {
@@ -346,6 +406,8 @@ export interface BhapumaNativeBridgeInterface {
   openNotificationAccessSettings?: () => void;
   startBackgroundCompanion?: () => void;
   requestInitialSetupPermissions?: () => void;
+  requestAllSetupPermissionsNow?: () => void;
+  getPermissionStatusJson?: () => string;
   hasNotificationAccess?: () => boolean;
   cacheOfflineVoiceClip?: (phrase: string, audioDataUrl: string) => void;
   getCompanionStatusJson?: () => string;
@@ -413,16 +475,76 @@ export function markInitialSetupPermissionsRequested(): void {
   }
 }
 
+async function queryBrowserPermission(name: PermissionName): Promise<PermissionCheckState> {
+  if (typeof navigator === 'undefined' || !navigator.permissions?.query) return 'prompt';
+  try {
+    const res = await navigator.permissions.query({ name });
+    if (res.state === 'granted' || res.state === 'denied' || res.state === 'prompt') {
+      return res.state;
+    }
+  } catch {
+    // unsupported descriptor on some WebKit/Chromium builds
+  }
+  return 'prompt';
+}
+
+export async function readSetupPermissionStatus(): Promise<SetupPermissionStatus> {
+  const bridge = getNativeBridge();
+  if (bridge?.getPermissionStatusJson) {
+    try {
+      const parsed = JSON.parse(bridge.getPermissionStatusJson()) as Partial<
+        Record<keyof SetupPermissionStatus, boolean>
+      >;
+      return {
+        notifications: parsed.notifications ? 'granted' : 'prompt',
+        microphone: parsed.microphone ? 'granted' : 'prompt',
+        camera: parsed.camera ? 'granted' : 'prompt',
+        location: parsed.location ? 'granted' : 'prompt',
+        notificationListener: parsed.notificationListener ? 'granted' : 'prompt',
+      };
+    } catch {
+      // fall through
+    }
+  }
+
+  const notifState: PermissionCheckState =
+    typeof window !== 'undefined' && 'Notification' in window
+      ? Notification.permission === 'granted'
+        ? 'granted'
+        : Notification.permission === 'denied'
+          ? 'denied'
+          : 'prompt'
+      : 'unsupported';
+
+  const [mic, cam, geo] = await Promise.all([
+    queryBrowserPermission('microphone' as PermissionName),
+    queryBrowserPermission('camera' as PermissionName),
+    queryBrowserPermission('geolocation' as PermissionName),
+  ]);
+
+  return {
+    notifications: notifState,
+    microphone: mic,
+    camera: cam,
+    location: geo,
+    notificationListener: bridge ? (hasAndroidNotificationListenerAccess() ? 'granted' : 'prompt') : 'unsupported',
+  };
+}
+
 /**
- * Requests ONLY notification/companion setup permissions ONCE during initial setup.
- * Does NOT request microphone permission and never re-prompts on subsequent launches.
+ * Requests ALL essential app permissions during initial setup (Notifications, Mic, Camera, Location).
+ * On Android APK, delegates cleanly to MainActivity's unified native permission prompt without nagging later.
  */
-export async function requestOneTimeSetupPermissions(): Promise<{
+export async function requestOneTimeSetupPermissions(options?: {
+  force?: boolean;
+  includeBrowserMediaAndLocation?: boolean;
+}): Promise<{
   notifications: NotificationPermission | 'unsupported';
   nativeRequested: boolean;
   alreadyPrompted: boolean;
 }> {
-  if (hasRequestedInitialSetupPermissions()) {
+  const force = Boolean(options?.force);
+  if (!force && hasRequestedInitialSetupPermissions()) {
     const existingPerm: NotificationPermission | 'unsupported' =
       typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported';
     return { notifications: existingPerm, nativeRequested: false, alreadyPrompted: true };
@@ -431,10 +553,15 @@ export async function requestOneTimeSetupPermissions(): Promise<{
   markInitialSetupPermissionsRequested();
   let nativeRequested = false;
   const bridge = getNativeBridge();
-  if (bridge?.requestInitialSetupPermissions) {
+  if (bridge) {
     try {
-      bridge.requestInitialSetupPermissions();
-      nativeRequested = true;
+      if (force && bridge.requestAllSetupPermissionsNow) {
+        bridge.requestAllSetupPermissionsNow();
+        nativeRequested = true;
+      } else if (bridge.requestInitialSetupPermissions) {
+        bridge.requestInitialSetupPermissions();
+        nativeRequested = true;
+      }
     } catch {
       // ignore native bridge exception
     }
@@ -453,7 +580,40 @@ export async function requestOneTimeSetupPermissions(): Promise<{
     }
   }
 
+  if (!bridge && options?.includeBrowserMediaAndLocation && typeof navigator !== 'undefined') {
+    if (navigator.mediaDevices?.getUserMedia) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+        stream.getTracks().forEach((t) => t.stop());
+      } catch {
+        try {
+          const micOnly = await navigator.mediaDevices.getUserMedia({ audio: true });
+          micOnly.getTracks().forEach((t) => t.stop());
+        } catch {
+          // ignore denied browser media
+        }
+      }
+    }
+    if (navigator.geolocation?.getCurrentPosition) {
+      await new Promise<void>((resolve) => {
+        navigator.geolocation.getCurrentPosition(
+          () => resolve(),
+          () => resolve(),
+          { timeout: 4000, maximumAge: 60000 }
+        );
+      });
+    }
+  }
+
   return { notifications, nativeRequested, alreadyPrompted: false };
+}
+
+export async function requestAllInitialSetupPermissions(): Promise<{
+  status: SetupPermissionStatus;
+}> {
+  await requestOneTimeSetupPermissions({ force: true, includeBrowserMediaAndLocation: true });
+  const status = await readSetupPermissionStatus();
+  return { status };
 }
 
 function buildVoiceCacheUrl(phrase: string, voiceName: string): string {
@@ -523,7 +683,7 @@ export async function getOfflineNepaliCacheCount(voiceName = 'Aoede'): Promise<n
 }
 
 /**
- * Silently pre-caches core Nepali notification voice clips when online so
+ * Silently pre-caches core English notification voice clips when online so
  * recurring alerts play with human voice quality even completely offline.
  */
 export async function prewarmOfflineNepaliVoiceCache(
@@ -538,10 +698,15 @@ export async function prewarmOfflineNepaliVoiceCache(
   let newlyCached = 0;
   try {
     const chosenVoice = voiceName || 'Aoede';
-    const phrases = getCoreOfflineNepaliPhrases();
+    const gender: 'female' | 'male' = /^(Puck|Fenrir|Charon)$/i.test(chosenVoice)
+      ? 'male'
+      : 'female';
+    const phrases = getCoreOfflineEnglishPhrases();
     for (const phrase of phrases) {
       if (newlyCached >= maxNewClips) break;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) break;
+
+      if (getBundledHumanVoiceAssetUrl(phrase, gender)) continue;
 
       const existing = await readCachedOfflineVoiceAudio(phrase, chosenVoice);
       if (existing) continue;
@@ -554,7 +719,7 @@ export async function prewarmOfflineNepaliVoiceCache(
             text: phrase,
             voiceName: chosenVoice,
             style:
-              'Speak naturally in clear conversational Nepali with warm human intonation, natural stress, and gentle pacing (not robotic).',
+              'Speak naturally in clear conversational English with warm human intonation and gentle pacing.',
           }),
         });
         if (!res.ok) {
@@ -619,7 +784,8 @@ function speakClauseOnce(
   clause: string,
   voice: SpeechSynthesisVoice | undefined,
   preferredGender: 'female' | 'male',
-  clauseIndex: number
+  clauseIndex: number,
+  isNepali: boolean
 ): Promise<void> {
   return new Promise<void>((resolve) => {
     let settled = false;
@@ -634,10 +800,9 @@ function speakClauseOnce(
         utter.voice = voice;
         utter.lang = voice.lang;
       } else {
-        utter.lang = 'ne-NP';
+        utter.lang = isNepali ? 'ne-NP' : 'en-US';
       }
-      // Subtle human cadence & warmth (slightly slower for crisp Nepali pronunciation, gentle intonation shift)
-      utter.rate = 0.91;
+      utter.rate = isNepali ? 0.91 : 0.96;
       utter.pitch =
         preferredGender === 'male'
           ? clauseIndex === 0
@@ -661,10 +826,11 @@ function speakClauseOnce(
 }
 
 /**
- * Speaks a Nepali companion voice alert offline-first:
- *   1. Android native bridge (cached WAV -> offline Android ne-NP/hi-IN TTS) if inside APK
- *   2. Cached offline human voice WAV if stored in local CacheStorage
- *   3. Local Web SpeechSynthesis ne-NP/hi-IN engine with natural Nepali pacing & pauses
+ * Speaks a companion voice alert offline-first in clear natural English:
+ *   1. Bundled Gemini studio English WAV assets (/assets/voice/*.wav)
+ *   2. Cached offline WAV if stored in CacheStorage
+ *   3. Android native bridge (en-US Neural online / local offline TTS) if inside APK
+ *   4. Local Web SpeechSynthesis English engine with natural pauses
  */
 export async function speakNepaliOfflineAlert(
   text: string,
@@ -689,18 +855,18 @@ export async function speakNepaliOfflineAlert(
     if (played) return;
   }
 
+  const isDevanagari = /[\u0900-\u097F]/.test(text);
   const nativeBridge = getNativeBridge();
-  if (nativeBridge?.speakNepali) {
+  if (nativeBridge) {
     try {
-      nativeBridge.speakNepali(text);
-      return;
-    } catch {
-      // fall through
-    }
-  } else if (nativeBridge?.speakEnglish) {
-    try {
-      nativeBridge.speakEnglish(text);
-      return;
+      if (!isDevanagari && nativeBridge.speakEnglish) {
+        nativeBridge.speakEnglish(text);
+        return;
+      }
+      if (nativeBridge.speakNepali) {
+        nativeBridge.speakNepali(text);
+        return;
+      }
     } catch {
       // fall through
     }
@@ -708,11 +874,13 @@ export async function speakNepaliOfflineAlert(
 
   if (!('speechSynthesis' in window)) return;
   const voices = await loadSpeechSynthesisVoices();
-  const nepaliVoice = pickBestOfflineNepaliVoice(voices, gender);
+  const selectedVoice = isDevanagari
+    ? pickBestOfflineNepaliVoice(voices, gender)
+    : pickBestOfflineEnglishVoice(voices, gender);
   const clauses = splitSpeechClauses(text);
 
   for (let i = 0; i < clauses.length; i++) {
-    await speakClauseOnce(clauses[i].text, nepaliVoice, gender, i);
+    await speakClauseOnce(clauses[i].text, selectedVoice, gender, i, isDevanagari);
     if (clauses[i].pauseAfterMs > 0) {
       await new Promise((r) => window.setTimeout(r, clauses[i].pauseAfterMs));
     }
@@ -720,8 +888,11 @@ export async function speakNepaliOfflineAlert(
 }
 
 // Backward-compatible export preserving existing caller imports
-export function speakEnglishOfflineAlert(text: string): Promise<void> {
-  return speakNepaliOfflineAlert(text);
+export function speakEnglishOfflineAlert(
+  text: string,
+  options?: { voiceName?: string; preferredGender?: 'female' | 'male' }
+): Promise<void> {
+  return speakNepaliOfflineAlert(text, options);
 }
 
 export async function showCompanionNotification(title: string, body: string): Promise<void> {
