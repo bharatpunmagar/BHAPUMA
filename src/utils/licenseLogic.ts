@@ -723,6 +723,7 @@ export function buildOfflineFallbackEntitlement(params?: {
   trialUsedSeconds?: number;
   dateKey?: string;
   deviceHash?: string;
+  user?: { email?: string | null; emailVerified?: boolean | null } | null;
 }): EntitlementState {
   const dateKey = params?.dateKey || getKathmanduDateKey();
   const used = Math.max(
@@ -731,6 +732,7 @@ export function buildOfflineFallbackEntitlement(params?: {
   );
   const remaining = Math.max(0, DAILY_FREE_TRIAL_SECONDS - used);
   const isExhausted = remaining <= 0;
+  const verifiedAdmin = isSingleSuperAdmin(params?.user);
   return {
     canUseAi: !isExhausted,
     accessReason: isExhausted ? 'trial_exhausted' : 'free_trial',
@@ -768,8 +770,8 @@ export function buildOfflineFallbackEntitlement(params?: {
     premiumPackage: { ...DEFAULT_PREMIUM_PACKAGE },
     branding: { ...DEFAULT_BRANDING },
     paymentSettings: { ...DEFAULT_PAYMENT_SETTINGS },
-    isAdmin: false,
-    role: 'user',
+    isAdmin: verifiedAdmin,
+    role: verifiedAdmin ? 'super_admin' : 'user',
   };
 }
 

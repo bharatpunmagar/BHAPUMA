@@ -13,22 +13,36 @@ import {
 import {
   collection,
   doc,
+  getDoc,
   getDocFromServer,
   getDocs,
   getFirestore,
   serverTimestamp,
   setDoc,
+  Timestamp,
+  updateDoc,
   type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { isSingleSuperAdmin } from './licenseLogic';
+import {
+  computeAdminRevenue,
+  DEFAULT_BRANDING,
+  DEFAULT_PAYMENT_SETTINGS,
+  DEFAULT_PREMIUM_PACKAGE,
+  DEFAULT_SUBSCRIPTION_PLANS,
+  generateLicenseKey,
+  isSingleSuperAdmin,
+  ONE_KEY_ONE_DEVICE_LIMIT,
+} from './licenseLogic';
 import type {
   ActivationHistoryEntry,
+  AdminOverviewData,
   BrandingConfig,
   LicenseRecord,
   PaymentSettingsConfig,
   PaymentVerificationRequest,
   PremiumFeaturesConfig,
+  PurchaseType,
   SubscriptionPlan,
 } from '../types/license';
 
@@ -190,9 +204,13 @@ export async function signOutGoogle(): Promise<void> {
   await signOut(auth);
 }
 
-export async function getFreshIdToken(forceRefresh = false): Promise<string | null> {
-  if (!auth?.currentUser) return null;
-  return auth.currentUser.getIdToken(forceRefresh);
+export async function getFreshIdToken(
+  forceRefresh = false,
+  explicitUser?: User | null
+): Promise<string | null> {
+  const targetUser = explicitUser !== undefined ? explicitUser : auth?.currentUser;
+  if (!targetUser) return null;
+  return targetUser.getIdToken(forceRefresh);
 }
 
 export function isVerifiedBootstrapAdmin(user: User | null): boolean {
@@ -424,3 +442,366 @@ export async function fetchActivePlansFromFirestore(): Promise<SubscriptionPlan[
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
+
+function toIsoString(val: unknown): string {
+  if (typeof val === 'string') return val;
+  if (val instanceof Timestamp) return val.toDate().toISOString();
+  if (val && typeof val === 'object' && 'toDate' in val && typeof (val as { toDate: () => Date }).toDate === 'function') {
+    return (val as { toDate: () => Date }).toDate().toISOString();
+  }
+  return new Date().toISOString();
+}
+
+export async function fetchAdminOverviewFromFirestore(): Promise<AdminOverviewData> {
+  const currentUser = auth?.currentUser ?? null;
+  if (!db || !isSingleSuperAdmin(currentUser)) {
+    throw new Error('Only the sole owner Super Admin (brt.pun.mgr@gmail.com) can access Super Admin data.');
+  }
+
+  const [plansSnap, licensesSnap, paymentsSnap, activationsSnap, brandingSnap, paymentSettingsSnap, premiumPkgSnap, usersSnap] =
+    await Promise.all([
+      getDocs(collection(db, 'plans')).catch(() => null),
+      getDocs(collection(db, 'licenses')).catch(() => null),
+      getDocs(collection(db, 'payments')).catch(() => null),
+      getDocs(collection(db, 'activations')).catch(() => null),
+      getDoc(doc(db, 'config', 'branding')).catch(() => null),
+      getDoc(doc(db, 'config', 'paymentSettings')).catch(() => null),
+      getDoc(doc(db, 'config', 'premiumPackage')).catch(() => null),
+      getDocs(collection(db, 'users')).catch(() => null),
+    ]);
+
+  const rawPlans: SubscriptionPlan[] = plansSnap && !plansSnap.empty
+    ? plansSnap.docs.map((d) => {
+        const x = d.data();
+        return {
+          id: String(x.id || d.id),
+          name: String(x.name || d.id),
+          priceNpr: Number(x.priceNpr || 0),
+          durationDays: Number(x.durationDays || 0),
+          isLifetime: Boolean(x.isLifetime),
+          isActive: x.isActive !== false,
+          description: typeof x.description === 'string' ? x.description : '',
+          updatedAt: toIsoString(x.updatedAt),
+        };
+      })
+    : DEFAULT_SUBSCRIPTION_PLANS.map((p) => ({ ...p }));
+
+  const licenses: LicenseRecord[] = licensesSnap
+    ? licensesSnap.docs
+        .map((d) => {
+          const x = d.data();
+          return {
+            key: String(x.key || d.id),
+            planId: String(x.planId || 'plan-1m'),
+            planName: String(x.planName || '1 Month'),
+            priceNpr: Number(x.priceNpr || 0),
+            durationDays: Number(x.durationDays || 30),
+            isLifetime: Boolean(x.isLifetime),
+            status: (x.status || 'unused') as LicenseRecord['status'],
+            assignedToName: String(x.assignedToName || ''),
+            assignedToPhone: String(x.assignedToPhone || ''),
+            ownerUid: String(x.ownerUid || ''),
+            ownerEmail: String(x.ownerEmail || ''),
+            maxDevices: ONE_KEY_ONE_DEVICE_LIMIT,
+            boundDevices: [],
+            activatedAtIso: String(x.activatedAtIso || ''),
+            expiresAtIso: String(x.expiresAtIso || ''),
+            createdByUid: String(x.createdByUid || currentUser!.uid),
+            grantsAllFeatures: true,
+            createdAt: toIsoString(x.createdAt),
+            updatedAt: toIsoString(x.updatedAt),
+          };
+        })
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    : [];
+
+  const payments: PaymentVerificationRequest[] = paymentsSnap
+    ? paymentsSnap.docs
+        .map((d) => {
+          const x = d.data();
+          return {
+            id: String(x.id || d.id),
+            uid: String(x.uid || ''),
+            customerName: String(x.customerName || 'Customer'),
+            phoneNumber: String(x.phoneNumber || ''),
+            deviceHash: String(x.deviceHash || ''),
+            purchaseType: (x.purchaseType === 'premium_features'
+              ? 'premium_features'
+              : 'subscription') as PurchaseType,
+            planId: String(x.planId || ''),
+            planName: String(x.planName || ''),
+            amountNpr: Number(x.amountNpr || 0),
+            paymentMethod: String(x.paymentMethod || ''),
+            transactionId: String(x.transactionId || ''),
+            screenshotDataUrl: String(x.screenshotDataUrl || ''),
+            status: (x.status || 'pending') as PaymentVerificationRequest['status'],
+            assignedLicenseKey: String(x.assignedLicenseKey || ''),
+            adminNote: String(x.adminNote || ''),
+            createdAt: toIsoString(x.createdAt),
+            updatedAt: toIsoString(x.updatedAt),
+          };
+        })
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    : [];
+
+  const activations: ActivationHistoryEntry[] = activationsSnap
+    ? activationsSnap.docs
+        .map((d) => {
+          const x = d.data();
+          return {
+            id: String(x.id || d.id),
+            licenseKey: String(x.licenseKey || ''),
+            deviceHash: String(x.deviceHash || ''),
+            customerName: String(x.customerName || ''),
+            action: (x.action || 'generated') as ActivationHistoryEntry['action'],
+            detail: String(x.detail || ''),
+            actorUid: String(x.actorUid || ''),
+            actorEmail: String(x.actorEmail || ''),
+            createdAt: toIsoString(x.createdAt),
+          };
+        })
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    : [];
+
+  const branding: BrandingConfig = brandingSnap?.exists()
+    ? {
+        ...DEFAULT_BRANDING,
+        ...(brandingSnap.data() as Partial<BrandingConfig>),
+        updatedAt: toIsoString(brandingSnap.data()?.updatedAt),
+      }
+    : { ...DEFAULT_BRANDING };
+
+  const paymentSettings: PaymentSettingsConfig = paymentSettingsSnap?.exists()
+    ? {
+        ...DEFAULT_PAYMENT_SETTINGS,
+        ...(paymentSettingsSnap.data() as Partial<PaymentSettingsConfig>),
+        updatedAt: toIsoString(paymentSettingsSnap.data()?.updatedAt),
+      }
+    : { ...DEFAULT_PAYMENT_SETTINGS };
+
+  const premiumPackage: PremiumFeaturesConfig = premiumPkgSnap?.exists()
+    ? {
+        ...DEFAULT_PREMIUM_PACKAGE,
+        ...(premiumPkgSnap.data() as Partial<PremiumFeaturesConfig>),
+        updatedAt: toIsoString(premiumPkgSnap.data()?.updatedAt),
+      }
+    : { ...DEFAULT_PREMIUM_PACKAGE };
+
+  const users = usersSnap
+    ? usersSnap.docs.map((d) => {
+        const x = d.data();
+        const uid = String(x.uid || d.id);
+        const matchingLic = licenses.find((l) => l.ownerUid === uid && l.status === 'active');
+        return {
+          subjectKey: `uid:${uid}`,
+          uid,
+          deviceHash: '',
+          customerName: String(x.displayName || 'ROSHNI User'),
+          customerEmail: '',
+          customerPhone: '',
+          subscription: {
+            planId: matchingLic?.planId || '',
+            planName: matchingLic?.planName || 'Free Tier',
+            priceNpr: matchingLic?.priceNpr || 0,
+            status: matchingLic ? ('active' as const) : ('not_purchased' as const),
+            activatedAtIso: matchingLic?.activatedAtIso || '',
+            expiresAtIso: matchingLic?.expiresAtIso || '',
+            isLifetime: Boolean(matchingLic?.isLifetime),
+            remainingDays: null,
+            licenseKey: matchingLic?.key,
+          },
+          premiumFeatures: {
+            hasAccess: Boolean(matchingLic),
+            purchaseStatus: matchingLic ? ('granted_by_admin' as const) : ('not_purchased' as const),
+            pricePaidNpr: matchingLic?.priceNpr ?? null,
+            unlockedAtIso: matchingLic?.activatedAtIso || '',
+          },
+          updatedAt: toIsoString(x.updatedAt),
+        };
+      })
+    : [];
+
+  return {
+    licenses,
+    payments,
+    activations,
+    users,
+    usageRecords: [],
+    plans: rawPlans.filter((p) => p.isActive),
+    allPlans: rawPlans,
+    premiumPackage,
+    revenue: computeAdminRevenue(payments),
+    branding,
+    paymentSettings,
+  };
+}
+
+export async function adminGenerateKeysInFirestore(params: {
+  plan: SubscriptionPlan;
+  quantity: number;
+  assignedToName?: string;
+  assignedToPhone?: string;
+}): Promise<LicenseRecord[]> {
+  const currentUser = auth?.currentUser ?? null;
+  if (!db || !isSingleSuperAdmin(currentUser) || !currentUser) {
+    throw new Error('Super Admin Google sign-in required.');
+  }
+  const count = Math.max(1, Math.min(20, Math.floor(params.quantity || 1)));
+  const created: LicenseRecord[] = [];
+  const nowIso = new Date().toISOString();
+  for (let i = 0; i < count; i++) {
+    const key = generateLicenseKey('ROSHNI');
+    const record: LicenseRecord = {
+      key,
+      planId: params.plan.id,
+      planName: params.plan.name,
+      priceNpr: params.plan.priceNpr,
+      durationDays: params.plan.durationDays,
+      isLifetime: params.plan.isLifetime,
+      status: 'unused',
+      assignedToName: (params.assignedToName || '').slice(0, 100),
+      assignedToPhone: (params.assignedToPhone || '').slice(0, 32),
+      ownerUid: '',
+      ownerEmail: '',
+      maxDevices: ONE_KEY_ONE_DEVICE_LIMIT,
+      boundDevices: [],
+      activatedAtIso: '',
+      expiresAtIso: '',
+      createdByUid: currentUser.uid,
+      grantsAllFeatures: true,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    await mirrorAdminLicenseToFirestore(record);
+    await mirrorAdminActivationToFirestore({
+      id: `act_${Date.now()}_${i}`,
+      licenseKey: key,
+      deviceHash: '',
+      customerName: record.assignedToName || 'Unassigned',
+      action: 'generated',
+      detail: `Super Admin generated ${params.plan.name} key via Firestore`,
+      actorUid: currentUser.uid,
+      actorEmail: currentUser.email || '',
+      createdAt: nowIso,
+    }).catch(() => {});
+    created.push(record);
+  }
+  return created;
+}
+
+export async function adminUpdateKeyInFirestore(
+  license: LicenseRecord,
+  patch: {
+    status?: LicenseRecord['status'];
+    expiresAtIso?: string;
+    resetDevices?: boolean;
+    reassign?: {
+      assignedToName?: string;
+      assignedToPhone?: string;
+      ownerUid?: string;
+      ownerEmail?: string;
+      resetDeviceBinding?: boolean;
+    };
+  }
+): Promise<LicenseRecord> {
+  const currentUser = auth?.currentUser ?? null;
+  if (!db || !isSingleSuperAdmin(currentUser) || !currentUser) {
+    throw new Error('Super Admin Google sign-in required.');
+  }
+  const nextStatus = patch.status ?? license.status;
+  const nextExpiresAt = patch.expiresAtIso ?? license.expiresAtIso;
+  const nextAssignedName = patch.reassign?.assignedToName ?? license.assignedToName;
+  const nextAssignedPhone = patch.reassign?.assignedToPhone ?? license.assignedToPhone;
+  const nextOwnerUid = patch.reassign?.ownerUid ?? (patch.resetDevices ? '' : license.ownerUid);
+  const nextOwnerEmail = patch.reassign?.ownerEmail ?? (patch.resetDevices ? '' : license.ownerEmail || '');
+  const nextBoundCount =
+    patch.resetDevices || patch.reassign?.resetDeviceBinding
+      ? 0
+      : Math.min(1, license.boundDevices.length);
+
+  await updateDoc(doc(db, 'licenses', license.key), {
+    status: nextStatus,
+    expiresAtIso: nextExpiresAt.slice(0, 64),
+    assignedToName: nextAssignedName.slice(0, 100),
+    assignedToPhone: nextAssignedPhone.slice(0, 32),
+    ownerUid: nextOwnerUid.slice(0, 128),
+    ownerEmail: nextOwnerEmail.slice(0, 160),
+    boundDevicesCount: nextBoundCount,
+    updatedAt: serverTimestamp(),
+  });
+
+  return {
+    ...license,
+    status: nextStatus,
+    expiresAtIso: nextExpiresAt,
+    assignedToName: nextAssignedName,
+    assignedToPhone: nextAssignedPhone,
+    ownerUid: nextOwnerUid,
+    ownerEmail: nextOwnerEmail,
+    boundDevices: nextBoundCount === 0 ? [] : license.boundDevices,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export async function adminDecidePaymentInFirestore(params: {
+  payment: PaymentVerificationRequest;
+  action: 'approve' | 'reject';
+  plan?: SubscriptionPlan;
+}): Promise<{ payment: PaymentVerificationRequest; license?: LicenseRecord }> {
+  const currentUser = auth?.currentUser ?? null;
+  if (!db || !isSingleSuperAdmin(currentUser) || !currentUser) {
+    throw new Error('Super Admin Google sign-in required.');
+  }
+  const nowIso = new Date().toISOString();
+  let assignedLicense: LicenseRecord | undefined;
+
+  if (params.action === 'approve' && params.payment.purchaseType !== 'premium_features') {
+    const key = generateLicenseKey('ROSHNI');
+    const durationDays = params.plan?.durationDays ?? 30;
+    const isLifetime = Boolean(params.plan?.isLifetime);
+    const expiresAtIso = isLifetime
+      ? ''
+      : new Date(Date.now() + durationDays * 24 * 60 * 60 * 1000).toISOString();
+
+    assignedLicense = {
+      key,
+      planId: params.payment.planId,
+      planName: params.payment.planName,
+      priceNpr: params.payment.amountNpr,
+      durationDays,
+      isLifetime,
+      status: 'active',
+      assignedToName: params.payment.customerName,
+      assignedToPhone: params.payment.phoneNumber,
+      ownerUid: params.payment.uid,
+      ownerEmail: '',
+      maxDevices: ONE_KEY_ONE_DEVICE_LIMIT,
+      boundDevices: [],
+      activatedAtIso: nowIso,
+      expiresAtIso,
+      createdByUid: currentUser.uid,
+      grantsAllFeatures: true,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    await mirrorAdminLicenseToFirestore(assignedLicense);
+  }
+
+  await updateDoc(doc(db, 'payments', params.payment.id), {
+    status: params.action === 'approve' ? 'approved' : 'rejected',
+    assignedLicenseKey: assignedLicense?.key || params.payment.assignedLicenseKey || '',
+    adminNote: params.action === 'approve' ? 'Approved by Super Admin' : 'Rejected by Super Admin',
+    updatedAt: serverTimestamp(),
+  });
+
+  return {
+    payment: {
+      ...params.payment,
+      status: params.action === 'approve' ? 'approved' : 'rejected',
+      assignedLicenseKey: assignedLicense?.key || params.payment.assignedLicenseKey || '',
+      updatedAt: nowIso,
+    },
+    license: assignedLicense,
+  };
+}
+

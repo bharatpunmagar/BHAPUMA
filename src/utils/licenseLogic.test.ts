@@ -448,6 +448,42 @@ test('canShowSuperAdminPanel hides Super Admin panel from all anonymous, unverif
   );
 });
 
+test('buildOfflineFallbackEntitlement unlocks Super Admin Panel strictly for verified brt.pun.mgr@gmail.com only', () => {
+  const ownerEnt = buildOfflineFallbackEntitlement({
+    user: { email: 'brt.pun.mgr@gmail.com', emailVerified: true },
+  });
+  assert.equal(ownerEnt.isAdmin, true);
+  assert.equal(ownerEnt.role, 'super_admin');
+  assert.equal(
+    canShowSuperAdminPanel({
+      user: { email: 'brt.pun.mgr@gmail.com', emailVerified: true },
+      entitlement: ownerEnt,
+    }),
+    true
+  );
+
+  // Case-insensitive verified owner email works
+  const ownerUpperEnt = buildOfflineFallbackEntitlement({
+    user: { email: ' BRT.PUN.MGR@gmail.com ', emailVerified: true },
+  });
+  assert.equal(ownerUpperEnt.isAdmin, true);
+  assert.equal(ownerUpperEnt.role, 'super_admin');
+
+  // Unverified owner, other Gmail accounts, and anonymous users must remain standard users
+  for (const deniedUser of [
+    null,
+    undefined,
+    { email: 'brt.pun.mgr@gmail.com', emailVerified: false },
+    { email: 'other.user@gmail.com', emailVerified: true },
+    { email: 'admin@bhapuma.com', emailVerified: true },
+  ]) {
+    const ent = buildOfflineFallbackEntitlement({ user: deniedUser });
+    assert.equal(ent.isAdmin, false);
+    assert.equal(ent.role, 'user');
+    assert.equal(canShowSuperAdminPanel({ user: deniedUser, entitlement: ent }), false);
+  }
+});
+
 test('DEFAULT_PAYMENT_SETTINGS preserves exact uploaded QR image & validatePaymentSettingsUpdate protects integrity', () => {
   assert.equal(OFFICIAL_PAYMENT_QR_URL, '/assets/aistudio/20261104_003252_c78fd2ab.jpg');
   assert.equal(DEFAULT_PAYMENT_SETTINGS.qrImageUrl, OFFICIAL_PAYMENT_QR_URL);

@@ -47,6 +47,7 @@ import {
 interface AiPersonalizationModalProps {
   initialSettings: RoshniSettings;
   userEmail?: string | null;
+  isSuperAdmin?: boolean;
   authBusy?: boolean;
   authError?: string | null;
   onSignInGoogle?: () => Promise<void> | void;
@@ -56,6 +57,7 @@ interface AiPersonalizationModalProps {
 export function AiPersonalizationModal({
   initialSettings,
   userEmail,
+  isSuperAdmin = false,
   authBusy = false,
   authError = null,
   onSignInGoogle,
@@ -530,7 +532,17 @@ export function AiPersonalizationModal({
                 className="neu-inset rounded-2xl px-3.5 py-2 text-[11px] font-mono font-bold text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-2"
               >
                 <span className="truncate">Signed in: {userEmail}</span>
-                <Check className="w-4 h-4 shrink-0" />
+                <span className="flex items-center gap-1 shrink-0">
+                  {isSuperAdmin && (
+                    <span
+                      data-testid="setup-admin-ready-badge"
+                      className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[9px] font-sans font-extrabold uppercase"
+                    >
+                      Admin Panel Ready
+                    </span>
+                  )}
+                  <Check className="w-4 h-4 shrink-0" />
+                </span>
               </div>
             ) : (
               <button

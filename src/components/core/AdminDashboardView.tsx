@@ -42,6 +42,10 @@ import {
   fetchAdminOverviewApi,
 } from '../../utils/licenseApi';
 import {
+  adminDecidePaymentInFirestore,
+  adminGenerateKeysInFirestore,
+  adminUpdateKeyInFirestore,
+  fetchAdminOverviewFromFirestore,
   mirrorAdminActivationToFirestore,
   mirrorAdminBrandingToFirestore,
   mirrorAdminLicenseToFirestore,
@@ -55,6 +59,7 @@ import {
   DEFAULT_PAYMENT_SETTINGS,
   formatNprPrice,
   formatSecondsClock,
+  validatePaymentSettingsUpdate,
 } from '../../utils/licenseLogic';
 
 interface AdminDashboardViewProps {
@@ -109,6 +114,8 @@ export function AdminDashboardView({
     setPaymentQrDraft(data.paymentSettings || DEFAULT_PAYMENT_SETTINGS);
   }, []);
 
+  const [syncSource, setSyncSource] = useState<'server' | 'firestore'>('server');
+
   const isAuthorizedSuperAdmin = canShowSuperAdminPanel({
     user: firebaseUser,
     entitlement,
@@ -129,10 +136,24 @@ export function AdminDashboardView({
     try {
       const data = await fetchAdminOverviewApi();
       setOverview(data);
+      setSyncSource('server');
       syncDraftsFromOverview(data);
-    } catch (err) {
-      setOverview(null);
-      setAuthError(err instanceof Error ? err.message : 'Super Admin authorization required.');
+    } catch (serverErr) {
+      try {
+        const fsData = await fetchAdminOverviewFromFirestore();
+        setOverview(fsData);
+        setSyncSource('firestore');
+        syncDraftsFromOverview(fsData);
+      } catch (fsErr) {
+        setOverview(null);
+        setAuthError(
+          fsErr instanceof Error
+            ? fsErr.message
+            : serverErr instanceof Error
+            ? serverErr.message
+            : 'Super Admin authorization required.'
+        );
+      }
     } finally {
       setLoading(false);
     }
@@ -161,8 +182,20 @@ export function AdminDashboardView({
       );
       await loadOverview();
       await onRefreshEntitlement();
-    } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : 'Could not update plan.');
+    } catch {
+      try {
+        const updatedPlan: SubscriptionPlan = {
+          ...plan,
+          priceNpr: Number.isFinite(priceNpr) && priceNpr > 0 ? Math.round(priceNpr) : plan.priceNpr,
+          isActive,
+          updatedAt: new Date().toISOString(),
+        };
+        await mirrorAdminPlanToFirestore(updatedPlan);
+        setStatusMsg(`Saved "${updatedPlan.name}" (${formatNprPrice(updatedPlan.priceNpr)}) to Firestore.`);
+        await loadOverview();
+      } catch (err) {
+        setStatusMsg(err instanceof Error ? err.message : 'Could not update plan.');
+      }
     }
   };
 
@@ -183,8 +216,21 @@ export function AdminDashboardView({
       );
       await loadOverview();
       await onRefreshEntitlement();
-    } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : 'Decision failed.');
+    } catch {
+      try {
+        const target = overview?.payments.find((p) => p.id === paymentId);
+        if (!target) throw new Error('Payment record not found.');
+        const matchingPlan = overview?.allPlans.find((pl) => pl.id === target.planId);
+        const fsRes = await adminDecidePaymentInFirestore({ payment: target, action, plan: matchingPlan });
+        setStatusMsg(
+          action === 'approve'
+            ? `Approved via Firestore for ${fsRes.payment.customerName}${fsRes.license ? ` (Key: ${fsRes.license.key})` : ''}.`
+            : `Rejected payment via Firestore.`
+        );
+        await loadOverview();
+      } catch (err) {
+        setStatusMsg(err instanceof Error ? err.message : 'Decision failed.');
+      }
     }
   };
 
@@ -241,8 +287,23 @@ export function AdminDashboardView({
       setGenName('');
       setGenPhone('');
       await loadOverview();
-    } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : 'Failed to generate keys.');
+    } catch {
+      try {
+        const selectedPlan = overview?.allPlans.find((p) => p.id === genPlanId) || overview?.allPlans[0];
+        if (!selectedPlan) throw new Error('Select a valid subscription plan.');
+        const keys = await adminGenerateKeysInFirestore({
+          plan: selectedPlan,
+          quantity: Number(genQty) || 1,
+          assignedToName: genName.trim() || undefined,
+          assignedToPhone: genPhone.trim() || undefined,
+        });
+        setStatusMsg(`Generated ${keys.length} key(s) in Firestore: ${keys[0]?.key || ''}`);
+        setGenName('');
+        setGenPhone('');
+        await loadOverview();
+      } catch (err) {
+        setStatusMsg(err instanceof Error ? err.message : 'Failed to generate keys.');
+      }
     }
   };
 
@@ -273,8 +334,14 @@ export function AdminDashboardView({
       setStatusMsg(`${lic.key}: ${label}`);
       await loadOverview();
       await onRefreshEntitlement();
-    } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : 'Key update failed.');
+    } catch {
+      try {
+        await adminUpdateKeyInFirestore(lic, patch);
+        setStatusMsg(`${lic.key}: ${label} (Firestore)`);
+        await loadOverview();
+      } catch (err) {
+        setStatusMsg(err instanceof Error ? err.message : 'Key update failed.');
+      }
     }
   };
 
@@ -288,8 +355,23 @@ export function AdminDashboardView({
       setStatusMsg('Official Payment QR & payment settings updated successfully.');
       await loadOverview();
       await onRefreshEntitlement();
-    } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : 'Failed to update payment QR settings.');
+    } catch {
+      try {
+        const validated = validatePaymentSettingsUpdate(
+          paymentQrDraft,
+          overview?.paymentSettings || DEFAULT_PAYMENT_SETTINGS
+        );
+        if (!validated.ok) throw new Error(validated.error);
+        await mirrorAdminPaymentSettingsToFirestore({
+          ...validated.settings,
+          updatedByEmail: firebaseUser?.email || validated.settings.updatedByEmail,
+        });
+        setPaymentQrDraft(validated.settings);
+        setStatusMsg('Official Payment QR saved to Firestore.');
+        await loadOverview();
+      } catch (err) {
+        setStatusMsg(err instanceof Error ? err.message : 'Failed to update payment QR settings.');
+      }
     }
   };
 
@@ -302,8 +384,15 @@ export function AdminDashboardView({
       setStatusMsg('Restored your exact original official Payment QR image.');
       await loadOverview();
       await onRefreshEntitlement();
-    } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : 'Failed to restore official QR.');
+    } catch {
+      try {
+        await mirrorAdminPaymentSettingsToFirestore(DEFAULT_PAYMENT_SETTINGS);
+        setPaymentQrDraft(DEFAULT_PAYMENT_SETTINGS);
+        setStatusMsg('Restored official Payment QR in Firestore.');
+        await loadOverview();
+      } catch (err) {
+        setStatusMsg(err instanceof Error ? err.message : 'Failed to restore official QR.');
+      }
     }
   };
 
@@ -315,8 +404,14 @@ export function AdminDashboardView({
       setStatusMsg('Live Custom Branding updated across BHAPUMA.');
       await loadOverview();
       await onRefreshEntitlement();
-    } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : 'Failed to save branding.');
+    } catch {
+      try {
+        await mirrorAdminBrandingToFirestore(brandingDraft);
+        setStatusMsg('Branding saved to Firestore.');
+        await loadOverview();
+      } catch (err) {
+        setStatusMsg(err instanceof Error ? err.message : 'Failed to save branding.');
+      }
     }
   };
 
@@ -445,6 +540,36 @@ export function AdminDashboardView({
           </button>
         ))}
       </div>
+
+      {syncSource === 'firestore' && overview && (
+        <div className="rounded-2xl bg-blue-500/10 text-blue-800 dark:text-sky-200 px-3.5 py-2 text-[11px] font-semibold">
+          Connected via Direct Cloud Firestore Sync ({firebaseUser.email})
+        </div>
+      )}
+
+      {authError && !overview && (
+        <div
+          data-testid="admin-error-banner"
+          className="neu-card rounded-3xl p-4 space-y-2 border border-rose-500/30"
+        >
+          <div className="text-xs font-bold text-rose-700 dark:text-rose-300">
+            {authError}
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadOverview()}
+            className="neu-btn-blue px-3.5 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer"
+          >
+            Retry Admin Load
+          </button>
+        </div>
+      )}
+
+      {loading && !overview && (
+        <div className="neu-card rounded-3xl p-5 text-center text-xs font-semibold text-slate-600 dark:text-slate-300">
+          Loading Super Admin Control Center...
+        </div>
+      )}
 
       {statusMsg && (
         <div className="rounded-2xl bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 px-3.5 py-2.5 text-xs font-semibold">

@@ -57,9 +57,15 @@ import type { CoreViewId, RoshniRule, RoshniSettings } from '../../types/roshni'
 export function SettingsView({
   settings,
   onUpdate,
+  showSuperAdminPanel = false,
+  ownerEmail,
+  onOpenAdminPanel,
 }: {
   settings: RoshniSettings;
   onUpdate: (patch: Partial<RoshniSettings>) => void;
+  showSuperAdminPanel?: boolean;
+  ownerEmail?: string | null;
+  onOpenAdminPanel?: () => void;
 }) {
   const aiGender: AiGender = settings.aiGender ?? inferGenderFromVoice(settings.voiceName);
   const assistantDisplayName = settings.assistantName?.trim() || 'ROSHNI';
@@ -128,6 +134,31 @@ export function SettingsView({
           {assistantDisplayName} · Created by BHARAT PUN MAGAR · Brand: BHAPUMA
         </p>
       </div>
+
+      {showSuperAdminPanel && onOpenAdminPanel && (
+        <section
+          data-testid="settings-admin-card"
+          className="neu-card rounded-3xl p-4 border border-emerald-500/35 flex items-center justify-between gap-3"
+        >
+          <div className="min-w-0">
+            <h2 className="text-sm font-extrabold text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 shrink-0" />
+              <span>Super Admin Control Center</span>
+            </h2>
+            <p className="text-[11px] font-mono text-slate-600 dark:text-slate-300 truncate">
+              {ownerEmail || 'brt.pun.mgr@gmail.com'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenAdminPanel}
+            data-testid="settings-open-admin-btn"
+            className="px-3.5 py-2 rounded-2xl bg-emerald-600 text-white text-xs font-extrabold shadow-md shrink-0 cursor-pointer"
+          >
+            Open Admin Panel
+          </button>
+        </section>
+      )}
 
       {/* AI Personalization (Gender, Custom AI Name, Voice) */}
       <section data-testid="settings-ai-personalization" className="neu-card rounded-3xl p-5 space-y-4">

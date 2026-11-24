@@ -13,6 +13,7 @@ import {
   buildOfflineFallbackEntitlement,
   canShowSuperAdminPanel,
   formatNprPrice,
+  isSingleSuperAdmin,
   isSubscriptionOnlyView,
 } from './utils/licenseLogic';
 import type {
@@ -53,7 +54,13 @@ import {
   primeMediaAudio,
   stopMediaAudio,
 } from './utils/audioPlayer';
-import { signInWithGoogle, signOutGoogle, subscribeToAuth } from './utils/firebaseClient';
+import {
+  auth,
+  getFreshIdToken,
+  signInWithGoogle,
+  signOutGoogle,
+  subscribeToAuth,
+} from './utils/firebaseClient';
 import {
   buildAuthHeaders,
   fetchEntitlement,
@@ -189,29 +196,42 @@ export default function App() {
   const lastCommittedRef = useRef<{ text: string; at: number }>({ text: '', at: 0 });
   const studioCommandHandlerRef = useRef<(cmd: string, source?: 'voice' | 'text') => void>(() => {});
 
-  const refreshEntitlement = useCallback(async () => {
-    const applyOfflineFallback = () => {
+  const refreshEntitlement = useCallback(async (overrideUser?: User | null) => {
+    const activeUser =
+      overrideUser !== undefined ? overrideUser : (auth?.currentUser ?? null);
+    const applyOfflineFallback = (userForFallback: User | null) => {
       const bucket = loadOfflineTrialBucket();
+      const fallback = buildOfflineFallbackEntitlement({
+        trialUsedSeconds: bucket.usedSeconds,
+        dateKey: bucket.dateKey,
+        user: userForFallback,
+      });
       setEntitlement((prev) =>
-        prev ??
-        buildOfflineFallbackEntitlement({
-          trialUsedSeconds: bucket.usedSeconds,
-          dateKey: bucket.dateKey,
-        })
+        prev
+          ? {
+              ...prev,
+              isAdmin: fallback.isAdmin,
+              role: fallback.role,
+            }
+          : fallback
       );
     };
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      applyOfflineFallback();
+      applyOfflineFallback(activeUser);
       return;
     }
     try {
-      const next = await fetchEntitlement();
+      let next = await fetchEntitlement(activeUser, false);
+      if (isSingleSuperAdmin(activeUser) && !next.isAdmin) {
+        await getFreshIdToken(true, activeUser).catch(() => null);
+        next = await fetchEntitlement(activeUser, true);
+      }
       setEntitlement(next);
       if (next?.trial) {
         syncOfflineTrialFromServer(next.trial.totalUsedSeconds, next.trial.dateKey);
       }
     } catch {
-      applyOfflineFallback();
+      applyOfflineFallback(activeUser);
     }
   }, []);
 
@@ -219,7 +239,7 @@ export default function App() {
     const unsub = subscribeToAuth((u) => {
       setFirebaseUser(u);
       if (u) setAuthError(null);
-      void refreshEntitlement();
+      void refreshEntitlement(u);
     });
     void refreshEntitlement();
     return unsub;
@@ -231,8 +251,12 @@ export default function App() {
     setAuthError(null);
     try {
       const user = await signInWithGoogle();
-      if (user?.email) {
-        setNotifications((prev) => [`Signed in as ${user.email}`, ...prev.slice(0, 9)]);
+      if (user) {
+        setFirebaseUser(user);
+        await refreshEntitlement(user);
+        if (user.email) {
+          setNotifications((prev) => [`Signed in as ${user.email}`, ...prev.slice(0, 9)]);
+        }
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Google Sign-In असफल भयो।';
@@ -241,12 +265,14 @@ export default function App() {
     } finally {
       setAuthBusy(false);
     }
-  }, [authBusy]);
+  }, [authBusy, refreshEntitlement]);
 
   const handleSignOutGoogle = useCallback(async () => {
     setAuthError(null);
     await signOutGoogle().catch(() => {});
-  }, []);
+    setFirebaseUser(null);
+    await refreshEntitlement(null);
+  }, [refreshEntitlement]);
 
   const canAccessSuperAdmin = canShowSuperAdminPanel({
     user: firebaseUser,
@@ -1416,6 +1442,7 @@ export default function App() {
         <AiPersonalizationModal
           initialSettings={settings}
           userEmail={firebaseUser?.email ?? null}
+          isSuperAdmin={canAccessSuperAdmin}
           authBusy={authBusy}
           authError={authError}
           onSignInGoogle={handleSignInGoogle}
@@ -1485,7 +1512,9 @@ export default function App() {
             entitlement={entitlement}
             firebaseUser={firebaseUser}
             onEntitlementUpdated={(next) => setEntitlement(next)}
+            onRefreshEntitlement={refreshEntitlement}
             onOpenStudios={() => openView('studio-hub')}
+            onOpenAdmin={() => openView('admin')}
           />
         )}
 
@@ -1531,6 +1560,9 @@ export default function App() {
           <SettingsView
             settings={settings}
             onUpdate={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
+            showSuperAdminPanel={canAccessSuperAdmin}
+            ownerEmail={firebaseUser?.email ?? null}
+            onOpenAdminPanel={() => openView('admin')}
           />
         )}
 

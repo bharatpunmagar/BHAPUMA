@@ -108,6 +108,23 @@ export function NavigationChrome({
         </div>
 
         <div className="flex items-center gap-2 relative">
+          {showSuperAdminMenu && (
+            <button
+              type="button"
+              onClick={() => navAndClose('admin')}
+              data-testid="header-admin-btn"
+              aria-label="Open Super Admin Panel"
+              className={`px-2.5 py-1.5 rounded-full text-[11px] font-extrabold shadow-sm flex items-center gap-1 cursor-pointer ${
+                activeView === 'admin'
+                  ? 'bg-emerald-600 text-white'
+                  : 'neu-pill text-emerald-700 dark:text-emerald-300'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>Admin</span>
+            </button>
+          )}
+
           {(isRunning || isStudioView) && (
             <button
               type="button"
@@ -205,6 +222,22 @@ export function NavigationChrome({
                   <X className="w-4 h-4" />
                 </button>
               </div>
+
+              {/* Owner Quick Admin Shortcut (Strictly visible ONLY for verified brt.pun.mgr@gmail.com) */}
+              {showSuperAdminMenu && (
+                <button
+                  type="button"
+                  onClick={() => navAndClose('admin')}
+                  data-testid="drawer-quick-admin-btn"
+                  className="w-full px-3.5 py-2.5 rounded-2xl bg-emerald-600 text-white text-xs font-extrabold shadow-md flex items-center justify-between gap-2 cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4 shrink-0" />
+                    <span>Open Admin Panel</span>
+                  </span>
+                  <ChevronRight className="w-4 h-4 shrink-0" />
+                </button>
+              )}
 
               {/* HOME Section */}
               <div className="space-y-1">

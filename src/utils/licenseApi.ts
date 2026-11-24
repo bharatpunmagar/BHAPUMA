@@ -1,3 +1,4 @@
+import type { User } from 'firebase/auth';
 import type {
   AdminOverviewData,
   BrandingConfig,
@@ -14,10 +15,14 @@ import { getDeviceDisplayLabel, getPersistentDeviceId } from './deviceIdentity';
 import { getFreshIdToken } from './firebaseClient';
 import { resolveApiUrl } from './serverConnection';
 
-export async function buildAuthHeaders(extra?: Record<string, string>): Promise<Record<string, string>> {
+export async function buildAuthHeaders(
+  extra?: Record<string, string>,
+  explicitUser?: User | null,
+  forceTokenRefresh = false
+): Promise<Record<string, string>> {
   const [deviceHash, idToken] = await Promise.all([
     getPersistentDeviceId(),
-    getFreshIdToken().catch(() => null),
+    getFreshIdToken(forceTokenRefresh, explicitUser).catch(() => null),
   ]);
   const headers: Record<string, string> = {
     'X-Roshni-Device': deviceHash,
@@ -30,8 +35,11 @@ export async function buildAuthHeaders(extra?: Record<string, string>): Promise<
   return headers;
 }
 
-export async function fetchEntitlement(): Promise<EntitlementState> {
-  const headers = await buildAuthHeaders();
+export async function fetchEntitlement(
+  explicitUser?: User | null,
+  forceTokenRefresh = false
+): Promise<EntitlementState> {
+  const headers = await buildAuthHeaders(undefined, explicitUser, forceTokenRefresh);
   const res = await fetch(resolveApiUrl('/api/entitlement'), {
     method: 'GET',
     headers,
@@ -40,7 +48,11 @@ export async function fetchEntitlement(): Promise<EntitlementState> {
   if (!res.ok) {
     throw new Error('Could not verify entitlement status.');
   }
-  return res.json();
+  const data = (await res.json().catch(() => null)) as EntitlementState | null;
+  if (!data || typeof data.canUseAi !== 'boolean' || !data.trial) {
+    throw new Error('Invalid entitlement response.');
+  }
+  return data;
 }
 
 export async function recordTrialHeartbeat(
@@ -140,15 +152,15 @@ export async function fetchMyPaymentsApi(): Promise<PaymentVerificationRequest[]
 // --- Authorized Admin APIs (Protected by Firebase Auth ID Token on server) ---
 
 export async function fetchAdminOverviewApi(): Promise<AdminOverviewData> {
-  const headers = await buildAuthHeaders();
+  const headers = await buildAuthHeaders(undefined, undefined, false);
   const res = await fetch(resolveApiUrl('/api/admin/overview'), {
     method: 'GET',
     headers,
     credentials: 'include',
   });
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(data?.error || 'Admin authorization required.');
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data || !Array.isArray(data.allPlans)) {
+    throw new Error(data?.error || 'Admin server unavailable.');
   }
   return data;
 }

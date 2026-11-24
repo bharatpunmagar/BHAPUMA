@@ -24,6 +24,7 @@ import {
 } from '../../utils/licenseApi';
 import {
   buildWhatsAppPaymentUrl,
+  canShowSuperAdminPanel,
   DEFAULT_PAYMENT_SETTINGS,
   formatNprPrice,
   formatSecondsClock,
@@ -39,14 +40,18 @@ interface LicenseSubscriptionViewProps {
   entitlement: EntitlementState;
   firebaseUser: User | null;
   onEntitlementUpdated: (next: EntitlementState) => void;
+  onRefreshEntitlement?: (user?: User | null) => Promise<void>;
   onOpenStudios?: () => void;
+  onOpenAdmin?: () => void;
 }
 
 export function LicenseSubscriptionView({
   entitlement,
   firebaseUser,
   onEntitlementUpdated,
+  onRefreshEntitlement,
   onOpenStudios,
+  onOpenAdmin,
 }: LicenseSubscriptionViewProps) {
   const [licenseInput, setLicenseInput] = useState('');
   const [actCustomerName, setActCustomerName] = useState('');
@@ -79,7 +84,10 @@ export function LicenseSubscriptionView({
     setGoogleAuthBusy(true);
     setGoogleAuthError(null);
     try {
-      await signInWithGoogle();
+      const signedInUser = await signInWithGoogle();
+      if (onRefreshEntitlement) {
+        await onRefreshEntitlement(signedInUser ?? undefined);
+      }
     } catch (err) {
       setGoogleAuthError(
         err instanceof Error ? err.message : 'Google Sign-In असफल भयो।'
@@ -88,6 +96,11 @@ export function LicenseSubscriptionView({
       setGoogleAuthBusy(false);
     }
   };
+
+  const canShowAdmin = canShowSuperAdminPanel({
+    user: firebaseUser,
+    entitlement,
+  });
 
   const paymentSettings = entitlement.paymentSettings || DEFAULT_PAYMENT_SETTINGS;
 
@@ -251,6 +264,31 @@ export function LicenseSubscriptionView({
         >
           {googleAuthError}
         </div>
+      )}
+
+      {canShowAdmin && onOpenAdmin && (
+        <section
+          data-testid="license-admin-card"
+          className="neu-card rounded-3xl p-4 border border-emerald-500/35 flex items-center justify-between gap-3"
+        >
+          <div className="min-w-0">
+            <div className="text-xs font-extrabold text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 shrink-0" />
+              <span>Super Admin Panel</span>
+            </div>
+            <div className="text-[11px] font-mono text-slate-600 dark:text-slate-300 truncate">
+              {firebaseUser?.email} · Sole Owner Access
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenAdmin}
+            data-testid="license-open-admin-btn"
+            className="px-3.5 py-2 rounded-2xl bg-emerald-600 text-white text-xs font-extrabold shadow-md shrink-0 cursor-pointer"
+          >
+            Open Admin Panel
+          </button>
+        </section>
       )}
 
       {/* USER DASHBOARD: Subscription Status + Separate 18 Premium Features Access Status */}
